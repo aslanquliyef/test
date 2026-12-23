@@ -510,38 +510,54 @@ window.ElminRig = (() => {
     p.rc[0] += clench * 0.8; p.lc[0] += clench * 0.8;
   }
 
+  const CYCLE = 3.05;
+  const STANCE = 0.52, FRONT = 0.285;
+  const TRAVEL = STANCE * CYCLE * 1.8517 / HEIGHT;
+  const PITCH = [[0, -0.26], [0.1, 0], [0.3, 0], [0.41, 0.28], [0.52, 0.72], [0.6, 0.86], [0.75, 0.36], [0.9, -0.16], [1, -0.26]];
+  const PITCH_SLOPE = PITCH.map((_, i) => {
+    const n = PITCH.length - 1;
+    const rise = (k) => (PITCH[k + 1][1] - PITCH[k][1]) / (PITCH[k + 1][0] - PITCH[k][0]);
+    const a = rise(i === 0 ? n - 1 : i - 1), b = rise(i === n ? 0 : i);
+    return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+  });
+  const hermite = (a, b, ma, mb, t) => {
+    const t2 = t * t, t3 = t2 * t;
+    return a * (2 * t3 - 3 * t2 + 1) + ma * (t3 - 2 * t2 + t) + b * (3 * t2 - 2 * t3) + mb * (t3 - t2);
+  };
+
   function stride(phase) {
     const c = ((phase / TAU) % 1 + 1) % 1;
-    if (c < 0.4) {
-      const t = c / 0.4;
-      return [lerp(0.31, -0.42, t), 0.123, t > 0.62 ? smooth((t - 0.62) / 0.38) * 0.75 : -0.22 * (1 - smooth(t / 0.2))];
-    }
-    const t = (c - 0.4) / 0.6;
-    return [
-      lerp(-0.42, 0.31, smooth(t)),
-      0.123 + Math.sin(Math.PI * Math.pow(t, 0.8)) * 0.17,
-      lerp(0.75 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 1.4)), -0.22, smooth((t - 0.3) / 0.7))
-    ];
+    let i = 0;
+    while (i < PITCH.length - 2 && c > PITCH[i + 1][0]) i++;
+    const [c0, a] = PITCH[i], [c1, b] = PITCH[i + 1], span1 = c1 - c0;
+    const pitch = hermite(a, b, PITCH_SLOPE[i] * span1, PITCH_SLOPE[i + 1] * span1, (c - c0) / span1);
+    const heel = Math.max(0, -pitch) * 0.05;
+    if (c < STANCE) return [FRONT - TRAVEL * c / STANCE, 0.123 + heel, pitch];
+    const t = (c - STANCE) / (1 - STANCE);
+    const slope = -TRAVEL / STANCE * (1 - STANCE);
+    const raise = Math.sin(Math.PI * Math.pow(t, 0.85));
+    return [hermite(FRONT - TRAVEL, FRONT, slope * 0.7, slope, t), 0.123 + heel + raise * raise * 0.075, pitch];
   }
 
-  function jogPose(ph) {
+  function walkPose(ph) {
     const p = copyPose(IDLE);
-    const c = Math.cos(ph), two = Math.cos(ph * 2 - 1.1);
+    const c = Math.cos(ph), sn = Math.sin(ph);
     const r = stride(ph), l = stride(ph + Math.PI);
-    p.rfoot = [-0.13, r[1], r[0], r[2], 0.32];
-    p.lfoot = [0.13, l[1], l[0], l[2], -0.32];
-    p.hip = [Math.sin(ph) * 0.02, -0.055 - two * 0.024, 0.01];
-    p.hipR = [0.07, c * 0.15, -Math.sin(ph) * 0.04];
-    p.chest = [0.16, -c * 0.2, Math.sin(ph) * 0.03];
-    p.head = [0.04, -c * 0.03, 0];
-    p.lift = [0.06, 0.06];
+    p.rfoot = [-0.125, r[1], r[0], r[2], 0.2];
+    p.lfoot = [0.125, l[1], l[0], l[2], -0.2];
+    p.hip = [-sn * 0.02, -0.044 - Math.cos(ph * 2 - 0.35) * 0.012, 0];
+    p.hipR = [0.03, c * 0.1, sn * 0.025];
+    p.chest = [0.05, -c * 0.11, -sn * 0.018];
+    p.head = [0.02, 0, 0];
+    p.lift = [0.03, 0.03];
     const arm = (u) => ({
-      h: [-lerp(0.37, 0.17, u), lerp(1.1, 1.27, u), lerp(0.0, 0.31, u)],
-      f: [lerp(0.02, 0.4, u), lerp(-0.15, 0.65, u), 1]
+      h: [-lerp(0.41, 0.335, u), lerp(0.965, 1.02, u), lerp(-0.17, 0.25, u)],
+      f: [lerp(0, 0.12, u), lerp(-1, -0.7, u), lerp(-0.1, 0.7, u)]
     });
-    const a = arm(0.5 - 0.5 * c), b = arm(0.5 + 0.5 * c);
-    p.rh = a.h; p.rf = a.f; p.rp = [-0.55, -0.45, -1]; p.rn = [1, 0, -0.1]; p.rc = [1.1, 0, 0.5];
-    p.lh = flip(b.h); p.lf = flip(b.f); p.lp = [0.55, -0.45, -1]; p.ln = [-1, 0, -0.1]; p.lc = [1.1, 0, 0.5];
+    const swing = Math.cos(ph - 0.25) * 0.5;
+    const a = arm(0.5 - swing), b = arm(0.5 + swing);
+    p.rh = a.h; p.rf = a.f; p.rp = [-0.5, -0.1, -1]; p.rn = [1, 0, -0.2]; p.rc = [0.8, 0, 0.35];
+    p.lh = flip(b.h); p.lf = flip(b.f); p.lp = [0.5, -0.1, -1]; p.ln = [-1, 0, -0.2]; p.lc = [0.8, 0, 0.35];
     return p;
   }
 
@@ -637,7 +653,7 @@ window.ElminRig = (() => {
 
   let rig = null, view = null, current = null, fpRoot = null;
   let rods = [];
-  const state = { time: 0, last: 0, phase: 0, move: 0, rebar: 0, pull: 0, yaw: null, pos: V(), seen: 0 };
+  const state = { time: 0, last: 0, phase: 0, move: 0, rebar: 0, pull: 0, yaw: null, pos: V() };
 
   function hideOld(root, keep) {
     root.traverse(o => { if (o.isMesh && !o.userData.elmin) o.visible = false; });
@@ -677,16 +693,15 @@ window.ElminRig = (() => {
     const root = player.root;
     const travelled = Math.hypot(root.position.x - s.pos.x, root.position.z - s.pos.z);
     s.pos.copy(root.position);
-    const moving = player.walkPhase !== s.seen;
-    s.seen = player.walkPhase;
-    s.move += ((moving ? 1 : 0) - s.move) * (1 - Math.exp(-dt * (moving ? 12 : 9)));
-    if (s.move < 0.02 && !moving) s.phase = 0.6;
-    s.phase += (travelled < 1 ? travelled : 0) / 4.9 * TAU;
+    const pace = dt > 0 && travelled < 1 ? travelled / dt : 0;
+    s.move += (smooth(clamp(pace / 3)) - s.move) * (1 - Math.exp(-dt * 8));
+    if (s.move < 0.02 && pace < 0.1) s.phase = 0.6;
+    s.phase += (travelled < 1 ? travelled : 0) / CYCLE * TAU;
 
     const ry = root.rotation.y;
     if (s.yaw === null) s.yaw = ry;
     let diff = ((ry - s.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
-    const quick = player.attackTimer > 0 ? 26 : 13;
+    const quick = player.attackTimer > 0 ? 26 : 10;
     s.yaw += diff * (1 - Math.exp(-dt * quick));
     diff = ry - s.yaw;
 
@@ -700,12 +715,11 @@ window.ElminRig = (() => {
       const p = copyPose(IDLE);
       if (isView) blend(p, VIEW_IDLE, 1);
       idlePose(p, s.time, isView);
-      const jog = jogPose(s.phase);
       if (isView) {
         const bob = Math.sin(s.phase * 2) * 0.012 * s.move, sway = Math.cos(s.phase) * s.move;
         p.rh[1] += bob; p.lh[1] += bob;
         p.rh[2] -= sway * 0.045; p.lh[2] += sway * 0.045;
-      } else blend(p, jog, s.move);
+      } else blend(p, walkPose(s.phase), s.move);
       const lower = isView ? 1 : 1 - s.move;
       if (s.pull > 0.01) {
         const q = copyPose(p);

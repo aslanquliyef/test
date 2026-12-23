@@ -1257,9 +1257,9 @@ window.AbiWorld = (() => {
     renderer.setPixelRatio(Math.max(0.8, ratio * 0.8));
   }
 
-  function update(dt, camera) {
+  function update(dt, camera, busy) {
     tuneQuality();
-    if ((tick = !tick)) renderer.shadowMap.needsUpdate = true;
+    if (busy || bodies.some(b => !b.still) || (tick = !tick)) renderer.shadowMap.needsUpdate = true;
     if (sky) { sky.position.copy(camera.position); sky.material.uniforms.time.value += dt; }
     for (let i = bodies.length - 1; i >= 0; i--) {
       const b = bodies[i];

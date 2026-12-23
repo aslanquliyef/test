@@ -281,6 +281,8 @@
   let shakeTime = 0;
   let pendingHits = [];
   let closeUp = 0;
+  const walkVel = { x: 0, z: 0 };
+  const camRig = { focus: null, last: new THREE.Vector3(), offset: new THREE.Vector3() };
   let calloutTimer = null;
 
   // --- Build Elmin Mehdiyev 3D Character (Sculpted 145 KG Body Matching Reference Photos) ---
@@ -954,6 +956,8 @@
 
     pendingHits = [];
     closeUp = 0;
+    walkVel.x = walkVel.z = 0;
+    camRig.focus = null;
     AbiWorld.mission(idx, worldGroup);
 
     // Spawn Player (Elmin Mehdiyev)
@@ -968,7 +972,7 @@
     player = {
       ...model,
       hp: 120, maxHp: 120,
-      speed: 8.2,
+      speed: 4.6,
       rebarCharges: idx === 0 ? 1 : 0,
       rebarTimer: 0,
       rebarAnimTimer: 0,
@@ -1626,12 +1630,15 @@
         moving = Math.hypot(mx, mz) > 0.05;
       }
 
-      if (moving) {
-        const len = Math.hypot(mx, mz);
-        mx /= len; mz /= len;
-        player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + mx * player.speed * dt, -23, 23);
-        player.root.position.z = THREE.MathUtils.clamp(player.root.position.z + mz * player.speed * dt, -21, 21);
-        if (cameraMode === "3p") {
+      const pace = moving ? player.speed / Math.max(1, Math.hypot(mx, mz)) : 0;
+      const ease = 1 - Math.exp(-dt * (moving ? 7 : 10));
+      walkVel.x += (mx * pace - walkVel.x) * ease;
+      walkVel.z += (mz * pace - walkVel.z) * ease;
+      const walking = moving || Math.hypot(walkVel.x, walkVel.z) > 0.12;
+      if (walking) {
+        player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + walkVel.x * dt, -23, 23);
+        player.root.position.z = THREE.MathUtils.clamp(player.root.position.z + walkVel.z * dt, -21, 21);
+        if (moving && cameraMode === "3p") {
           player.root.rotation.y = Math.atan2(mx, mz);
         }
         AbiWorld.collide(player.root.position);
@@ -1985,6 +1992,7 @@
 
       // Camera Update (1st-Person vs 3rd-Person)
       if (cameraMode === "1p") {
+        camRig.focus = null;
         camera.rotation.order = "YXZ";
         camera.position.set(
           player.root.position.x + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
@@ -2002,18 +2010,31 @@
           const turn = Math.atan2(Math.sin(0.2 - player.root.rotation.y), Math.cos(0.2 - player.root.rotation.y));
           player.root.rotation.y += turn * (1 - Math.exp(-dt * 7));
         }
-        const targetCam = new THREE.Vector3(
-          player.root.position.x + 0.9 * closeUp,
-          9.2 - 4.7 * closeUp,
-          player.root.position.z + 12.2 - 4.9 * closeUp
-        );
+        const here = player.root.position;
+        if (!camRig.focus) {
+          camRig.focus = here.clone().setY(0);
+          camRig.last.copy(camRig.focus);
+          camRig.offset.copy(camera.position).sub(camRig.focus);
+        }
+        if (dt > 0) {
+          const rate = 6, fade = Math.exp(-rate * dt);
+          ["x", "z"].forEach(k => {
+            const lead = (here[k] - camRig.last[k]) / (rate * dt);
+            camRig.focus[k] = here[k] - lead + (camRig.focus[k] - camRig.last[k] + lead) * fade;
+            camRig.last[k] = here[k];
+          });
+          const settle = 1 - Math.exp(-5 * dt);
+          camRig.offset.x += (0.9 * closeUp - camRig.offset.x) * settle;
+          camRig.offset.y += (9.2 - 4.7 * closeUp - camRig.offset.y) * settle;
+          camRig.offset.z += (12.2 - 4.9 * closeUp - camRig.offset.z) * settle;
+        }
+        camera.position.copy(camRig.focus).add(camRig.offset);
+        camera.lookAt(camRig.focus.x, 1.8 + 0.75 * closeUp, camRig.focus.z);
         if (shakeTime > 0) {
           shakeTime -= dt;
-          targetCam.x += (Math.random() - 0.5) * 0.6;
-          targetCam.y += (Math.random() - 0.5) * 0.6;
+          camera.position.x += (Math.random() - 0.5) * 0.14;
+          camera.position.y += (Math.random() - 0.5) * 0.14;
         }
-        camera.position.lerp(targetCam, 0.1);
-        camera.lookAt(player.root.position.x, 1.8 + 0.75 * closeUp, player.root.position.z);
       }
 
       checkVictory();
@@ -2027,7 +2048,7 @@
     }
 
     window.ElminRig?.update(player, now);
-    AbiWorld.update(gameState === "paused" ? 0 : dt, camera);
+    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
     renderer.render(scene, camera);
   }
 
