@@ -128,7 +128,7 @@
     }
   }
 
-  // --- High-Res 1024x1024 GTA-Style PBR Face & Bump Maps (Sculpted Strongman Likeness) ---
+  // --- Planar-Projected 1024x1024 Elmin Face & Bump Maps (Zero Sphere UV Distortion) ---
   function makeElminHeadMaps() {
     const size = 1024;
     const c = document.createElement("canvas");
@@ -139,148 +139,62 @@
     bc.width = size; bc.height = size;
     const bctx = bc.getContext("2d");
 
-    // Base skin tone
-    const skinGrad = ctx.createRadialGradient(512, 420, 60, 512, 512, 540);
-    skinGrad.addColorStop(0, "#e1a580");
-    skinGrad.addColorStop(0.55, "#d2936d");
-    skinGrad.addColorStop(1, "#b87954");
-    ctx.fillStyle = skinGrad;
+    // Base bald skin tone matching Elmin's photo (#d29370)
+    ctx.fillStyle = "#d29370";
     ctx.fillRect(0, 0, size, size);
-
-    // Base neutral bump
     bctx.fillStyle = "#808080";
     bctx.fillRect(0, 0, size, size);
-
-    // Bald scalp subtle specular / warm crown
-    const scalp = ctx.createRadialGradient(512, 190, 20, 512, 210, 240);
-    scalp.addColorStop(0, "rgba(255, 226, 204, 0.45)");
-    scalp.addColorStop(1, "rgba(210, 147, 109, 0)");
-    ctx.fillStyle = scalp;
-    ctx.fillRect(0, 0, size, 420);
-
-    // Forehead creases (3 horizontal lines + vertical brow furrow)
-    ctx.strokeStyle = "rgba(115, 60, 35, 0.25)";
-    bctx.strokeStyle = "#525252";
-    [255, 290, 325].forEach((y, idx) => {
-      ctx.lineWidth = 3;
-      bctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(395 + idx * 10, y);
-      ctx.quadraticCurveTo(512, y - 10, 629 - idx * 10, y);
-      ctx.stroke();
-
-      bctx.beginPath();
-      bctx.moveTo(395 + idx * 10, y);
-      bctx.quadraticCurveTo(512, y - 10, 629 - idx * 10, y);
-      bctx.stroke();
-    });
-
-    // Furrowed glabella lines between eyebrows
-    [496, 528].forEach(x => {
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(x, 345); ctx.lineTo(x, 392); ctx.stroke();
-      bctx.lineWidth = 6;
-      bctx.beginPath(); bctx.moveTo(x, 345); bctx.lineTo(x, 392); bctx.stroke();
-    });
-
-    // Orbital socket shading & under-eye bags (strongman intensity)
-    [418, 606].forEach(ex => {
-      const eyeShade = ctx.createRadialGradient(ex, 438, 12, ex, 438, 56);
-      eyeShade.addColorStop(0, "rgba(75, 36, 18, 0.45)");
-      eyeShade.addColorStop(1, "rgba(75, 36, 18, 0)");
-      ctx.fillStyle = eyeShade;
-      ctx.beginPath(); ctx.ellipse(ex, 438, 60, 38, 0, 0, Math.PI * 2); ctx.fill();
-    });
-
-    // Nasolabial folds (nose-to-mouth creases seen in all 3 photos)
-    ctx.strokeStyle = "rgba(105, 52, 28, 0.34)";
-    ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.moveTo(462, 525); ctx.quadraticCurveTo(426, 575, 424, 622); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(562, 525); ctx.quadraticCurveTo(598, 575, 600, 622); ctx.stroke();
-
-    // Cheekbone highlights
-    [358, 666].forEach(cx => {
-      const cg = ctx.createRadialGradient(cx, 505, 10, cx, 505, 65);
-      cg.addColorStop(0, "rgba(245, 195, 165, 0.3)");
-      cg.addColorStop(1, "rgba(245, 195, 165, 0)");
-      ctx.fillStyle = cg;
-      ctx.beginPath(); ctx.arc(cx, 505, 65, 0, Math.PI * 2); ctx.fill();
-    });
-
-    // Short Salt-and-Pepper Stubble Beard & Mustache (crisp individual strokes)
-    // Subtle dark base shadow under jaw
-    const jawShadow = ctx.createLinearGradient(0, 560, 0, 860);
-    jawShadow.addColorStop(0, "rgba(35, 28, 25, 0)");
-    jawShadow.addColorStop(0.35, "rgba(35, 28, 25, 0.35)");
-    jawShadow.addColorStop(1, "rgba(28, 22, 20, 0.55)");
-    ctx.fillStyle = jawShadow;
-    ctx.beginPath();
-    ctx.moveTo(310, 520);
-    ctx.quadraticCurveTo(400, 610, 512, 605);
-    ctx.quadraticCurveTo(624, 610, 714, 520);
-    ctx.lineTo(745, 860);
-    ctx.lineTo(279, 860);
-    ctx.closePath();
-    ctx.fill();
-
-    // Deterministic pseudo-random stubble hairs for crisp GTA-style texture
-    let seed = 1337;
-    function rand() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
-
-    for (let i = 0; i < 3200; i++) {
-      const rx = 310 + rand() * 404;
-      const ry = 530 + rand() * 290;
-      const dx = (rx - 512) / 202;
-      // Follow jawline curve
-      const minY = 545 + (1 - dx * dx) * 55;
-      // Leave clean gap around nostrils/upper cheeks, and slightly lighter around mouth
-      if (ry < minY) continue;
-      if (Math.abs(rx - 512) < 52 && ry > 610 && ry < 648) continue; // lips
-
-      const isGray = rand() < 0.34;
-      ctx.strokeStyle = isGray ? "rgba(185, 180, 175, 0.65)" : "rgba(28, 23, 21, 0.72)";
-      ctx.lineWidth = 1.6;
-      const len = 4 + rand() * 5;
-      const ang = Math.PI / 2 + (rand() - 0.5) * 0.45;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx + Math.cos(ang) * len, ry + Math.sin(ang) * len);
-      ctx.stroke();
-
-      bctx.strokeStyle = "#b5b5b5";
-      bctx.lineWidth = 2;
-      bctx.beginPath();
-      bctx.moveTo(rx, ry);
-      bctx.lineTo(rx + Math.cos(ang) * len, ry + Math.sin(ang) * len);
-      bctx.stroke();
-    }
-
-    // Mustache stubble (denser above upper lip)
-    for (let i = 0; i < 420; i++) {
-      const rx = 448 + rand() * 128;
-      const ry = 582 + rand() * 26;
-      ctx.strokeStyle = rand() < 0.25 ? "rgba(170,165,160,0.65)" : "rgba(26,22,20,0.8)";
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx + (rx < 512 ? -2 : 2), ry + 5);
-      ctx.stroke();
-    }
-
-    // Realistic Lips
-    ctx.fillStyle = "#a66052";
-    ctx.beginPath();
-    ctx.moveTo(462, 624);
-    ctx.quadraticCurveTo(512, 613, 562, 624);
-    ctx.quadraticCurveTo(512, 644, 462, 624);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(65, 25, 20, 0.6)";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(464, 625); ctx.lineTo(560, 625); ctx.stroke();
 
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     const bumpMap = new THREE.CanvasTexture(bc);
+
+    // Load elmin.jpg and place ONLY his face/head in the center (u,v in 0.14..0.86) with smooth skin-tone edge blend
+    const img = new Image();
+    img.onload = () => {
+      const W = img.width;
+      const H = img.height;
+
+      // Pure skin border (for back/sides of bald skull)
+      ctx.fillStyle = "#d29370";
+      ctx.fillRect(0, 0, size, size);
+
+      // Subtle warm highlight at top-center of bald scalp
+      const scalp = ctx.createRadialGradient(512, 220, 20, 512, 240, 220);
+      scalp.addColorStop(0, "rgba(255, 224, 200, 0.35)");
+      scalp.addColorStop(1, "rgba(210, 147, 112, 0)");
+      ctx.fillStyle = scalp;
+      ctx.fillRect(0, 0, size, size);
+
+      // Exact head crop from elmin.jpg (pure face, no wall background)
+      const sx = W * 0.365;
+      const sy = H * 0.088;
+      const sw = W * 0.27;
+      const sh = H * 0.242;
+
+      const tmp = document.createElement("canvas");
+      tmp.width = 720; tmp.height = 760;
+      const tctx = tmp.getContext("2d");
+      tctx.drawImage(img, sx, sy, sw, sh, 0, 0, 720, 760);
+
+      // Elliptical alpha feather so face blends seamlessly into the bald skin tone
+      tctx.globalCompositeOperation = "destination-in";
+      const mask = tctx.createRadialGradient(360, 380, 190, 360, 380, 355);
+      mask.addColorStop(0, "rgba(0,0,0,1)");
+      mask.addColorStop(0.72, "rgba(0,0,0,0.9)");
+      mask.addColorStop(1, "rgba(0,0,0,0)");
+      tctx.fillStyle = mask;
+      tctx.fillRect(0, 0, 720, 760);
+
+      ctx.drawImage(tmp, 512 - 360, 512 - 380);
+      map.needsUpdate = true;
+
+      // Subtle skin pore & stubble bump on the face area
+      bctx.drawImage(tmp, 512 - 360, 512 - 380);
+      bumpMap.needsUpdate = true;
+    };
+    img.src = "elmin.jpg";
+
     return { map, bumpMap };
   }
 
@@ -505,14 +419,13 @@
     neck.position.set(0, 0.94, 0.06);
     torso.add(neck);
 
-    // Sculpted GTA-Style 3D Head (forward-set like 90° side profile)
+    // Sculpted 3D Head with Planar Front-Projection UVs (zero sphere stretching!)
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 1.36, 0.14);
 
-    const headGeo = new THREE.SphereGeometry(0.49, 48, 36);
-    // Rotate geometry so UV u=0.5 faces +Z before sculpting vertices!
-    headGeo.rotateY(-Math.PI / 2);
+    const headGeo = new THREE.SphereGeometry(0.49, 56, 42);
     const posAttr = headGeo.attributes.position;
+    const uvAttr = headGeo.attributes.uv;
     for (let i = 0; i < posAttr.count; i++) {
       let x = posAttr.getX(i);
       let y = posAttr.getY(i);
@@ -529,83 +442,57 @@
         if (z > 0.1) z += jawFactor * 0.035;
       }
 
-      // Slightly flatter forehead & cranium sides
       if (y > 0.15) {
         x *= 0.96;
       }
 
       // Front face anatomical sculpting (+Z)
       if (z > 0.18) {
-        // Heavy furrowed brow ridge
         const browDist = Math.hypot((Math.abs(x) - 0.12) * 1.1, (y - 0.14) * 2.2);
-        if (browDist < 0.22) {
-          z += (1 - browDist / 0.22) * 0.038;
-        }
+        if (browDist < 0.22) z += (1 - browDist / 0.22) * 0.035;
 
-        // Recessed orbital eye sockets
         const eyeDist = Math.hypot((Math.abs(x) - 0.145) * 1.4, (y - 0.055) * 1.9);
-        if (eyeDist < 0.14) {
-          z -= (1 - eyeDist / 0.14) * 0.042;
-        }
+        if (eyeDist < 0.14) z -= (1 - eyeDist / 0.14) * 0.036;
 
-        // Cheekbones
         const cheekDist = Math.hypot((Math.abs(x) - 0.22) * 1.2, (y + 0.04) * 1.5);
-        if (cheekDist < 0.18) {
-          z += (1 - cheekDist / 0.18) * 0.028;
-        }
+        if (cheekDist < 0.18) z += (1 - cheekDist / 0.18) * 0.028;
 
-        // Broad strongman nose bridge & tip
         const noseDist = Math.hypot(x * 2.4, (y - 0.0) * 1.4);
         if (noseDist < 0.18) {
           const nosePull = Math.pow(1 - noseDist / 0.18, 1.3);
-          z += nosePull * 0.088;
-          if (y < 0.01) x *= 1.08; // slightly wider nostrils/tip
+          z += nosePull * 0.082;
+          if (y < 0.01) x *= 1.07;
         }
 
-        // Chin & lower lip fullness
         const chinDist = Math.hypot(x * 1.5, (y + 0.3) * 1.8);
-        if (chinDist < 0.18) {
-          z += (1 - chinDist / 0.18) * 0.032;
-        }
+        if (chinDist < 0.18) z += (1 - chinDist / 0.18) * 0.03;
       }
 
       posAttr.setXYZ(i, x, y, z);
+
+      // Planar Front-Projection UV: maps front face directly without sphere stretching,
+      // and clamps back/sides to pure bald skin border!
+      if (z > 0.02) {
+        const u = THREE.MathUtils.clamp(0.5 + (x / 0.49) * 0.34, 0.08, 0.92);
+        const v = THREE.MathUtils.clamp(0.5 + (y / 0.54) * 0.36, 0.08, 0.92);
+        uvAttr.setXY(i, u, v);
+      } else {
+        uvAttr.setXY(i, 0.03, 0.03);
+      }
     }
     headGeo.computeVertexNormals();
+    uvAttr.needsUpdate = true;
 
     const skullMat = new THREE.MeshStandardMaterial({
       map: elminHeadMaps.map,
       bumpMap: elminHeadMaps.bumpMap,
-      bumpScale: 0.012,
-      roughness: 0.46,
-      metalness: 0.04
+      bumpScale: 0.008,
+      roughness: 0.48,
+      metalness: 0.03
     });
     const skull = new THREE.Mesh(headGeo, skullMat);
     skull.castShadow = true;
     headGroup.add(skull);
-
-    // Glossy 3D Eyeballs seated inside the sculpted eye sockets
-    const eyeGeo = new THREE.SphereGeometry(0.062, 16, 14);
-    eyeGeo.rotateY(-Math.PI / 2);
-    const eyeMat = new THREE.MeshStandardMaterial({ map: eyeTex, roughness: 0.12, metalness: 0.05 });
-    const lEye = new THREE.Mesh(eyeGeo, eyeMat);
-    lEye.position.set(-0.145, 0.058, 0.415);
-    const rEye = new THREE.Mesh(eyeGeo, eyeMat);
-    rEye.position.set(0.145, 0.058, 0.415);
-    headGroup.add(lEye, rEye);
-
-    // Sculpted 3D Furrowed Eyebrows (dark, thick, intense)
-    const browMat = new THREE.MeshStandardMaterial({ color: 0x1b1614, roughness: 0.85 });
-    const browGeo = new THREE.BoxGeometry(0.15, 0.034, 0.045);
-    const lBrow = new THREE.Mesh(browGeo, browMat);
-    lBrow.position.set(-0.14, 0.135, 0.455);
-    lBrow.rotation.z = -0.13;
-    lBrow.rotation.y = -0.18;
-    const rBrow = new THREE.Mesh(browGeo, browMat);
-    rBrow.position.set(0.14, 0.135, 0.455);
-    rBrow.rotation.z = 0.13;
-    rBrow.rotation.y = 0.18;
-    headGroup.add(lBrow, rBrow);
 
     // Sculpted 3D Ears
     const earGeo = new THREE.SphereGeometry(0.095, 12, 12);
