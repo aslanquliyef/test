@@ -638,42 +638,82 @@
       forearm.castShadow = true;
       armPivot.add(forearm);
 
-      // Palm + 5 distinct 3D fingers
+      // Articulated Strongman Hand: Wrist + Sculpted Palm + Knuckles + 2-Joint Fingers
       const handGroup = new THREE.Group();
-      handGroup.position.set(0, -1.24, 0.08);
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.22), skinMat);
+      handGroup.position.set(0, -1.22, 0.08);
+
+      const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 0.1, 12), skinMat);
+      wrist.position.y = 0.08;
+      handGroup.add(wrist);
+
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.2), skinMat);
       palm.castShadow = true;
       handGroup.add(palm);
 
-      const fingerGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.2, 8);
-      const midGeo = new THREE.CylinderGeometry(0.036, 0.04, 0.26, 8);
-      const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.6 });
+      // Knuckle ridge & thumb muscle mound
+      const knuckleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.31, 10), skinMat);
+      knuckleBar.rotation.z = Math.PI / 2;
+      knuckleBar.position.set(0, -0.1, 0.03);
+      handGroup.add(knuckleBar);
 
-      // side === -1 is Right Arm (inner thumb is +X), side === 1 is Left Arm (inner thumb is -X)
       const innerDir = -side;
-      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.17, 8), fingerMat);
-      thumb.position.set(innerDir * 0.17, -0.04, 0.06);
-      thumb.rotation.set(0.5, 0, innerDir * -0.55);
-      handGroup.add(thumb);
+      const thumbMound = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), skinMat);
+      thumbMound.scale.set(0.85, 1.1, 0.9);
+      thumbMound.position.set(innerDir * 0.13, -0.02, 0.05);
+      handGroup.add(thumbMound);
 
+      const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.56 });
+      const nailMat = new THREE.MeshStandardMaterial({ color: 0xe6baa0, roughness: 0.35 });
+
+      // 2-joint Thumb
+      const thumbBase = new THREE.Group();
+      thumbBase.position.set(innerDir * 0.17, -0.03, 0.07);
+      thumbBase.rotation.set(0.55, 0, innerDir * -0.5);
+      const tSeg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.1, 8), fingerMat);
+      tSeg1.position.y = -0.05;
+      const tSeg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.037, 0.09, 8), fingerMat);
+      tSeg2.position.set(0, -0.12, 0.025);
+      tSeg2.rotation.x = 0.45;
+      thumbBase.add(tSeg1, tSeg2);
+      handGroup.add(thumbBase);
+
+      // 4 articulated 2-joint fingers (Index, Middle, Ring, Pinky)
       const fingerSpecs = [
-        { x: innerDir * 0.105, geo: fingerGeo, name: "index" },
-        { x: innerDir * 0.035, geo: midGeo, name: "middle" },
-        { x: -innerDir * 0.035, geo: fingerGeo, name: "ring" },
-        { x: -innerDir * 0.105, geo: fingerGeo, name: "pinky" }
+        { x: innerDir * 0.11, len1: 0.13, len2: 0.11, rad: 0.036, name: "index" },
+        { x: innerDir * 0.036, len1: 0.145, len2: 0.12, rad: 0.038, name: "middle" },
+        { x: -innerDir * 0.036, len1: 0.135, len2: 0.11, rad: 0.036, name: "ring" },
+        { x: -innerDir * 0.11, len1: 0.11, len2: 0.09, rad: 0.031, name: "pinky" }
       ];
       const fingers = {};
       fingerSpecs.forEach(spec => {
         const fPivot = new THREE.Group();
-        fPivot.position.set(spec.x, -0.1, 0.04);
-        const fMesh = new THREE.Mesh(spec.geo, fingerMat);
-        fMesh.position.y = -0.09;
-        fMesh.castShadow = true;
-        fPivot.add(fMesh);
+        fPivot.position.set(spec.x, -0.11, 0.04);
+
+        const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(spec.rad * 0.92, spec.rad, spec.len1, 8), fingerMat);
+        seg1.position.y = -spec.len1 * 0.5;
+        seg1.castShadow = true;
+        fPivot.add(seg1);
+
+        const midJoint = new THREE.Group();
+        midJoint.position.y = -spec.len1;
+        const knuckle = new THREE.Mesh(new THREE.SphereGeometry(spec.rad * 0.95, 8, 8), fingerMat);
+        midJoint.add(knuckle);
+
+        const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(spec.rad * 0.8, spec.rad * 0.9, spec.len2, 8), fingerMat);
+        seg2.position.y = -spec.len2 * 0.5;
+        seg2.castShadow = true;
+        midJoint.add(seg2);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(spec.rad * 0.8, 8, 8), nailMat);
+        tip.position.y = -spec.len2;
+        midJoint.add(tip);
+
         // Curled into fist by default
-        fPivot.rotation.x = 0.85;
+        fPivot.rotation.x = 0.78;
+        midJoint.rotation.x = 0.85;
+        fPivot.add(midJoint);
         handGroup.add(fPivot);
-        fingers[spec.name] = fPivot;
+        fingers[spec.name] = { pivot: fPivot, midJoint };
       });
 
       armPivot.add(handGroup);
@@ -685,7 +725,7 @@
     const rightArmObj = makeArm(-1);
     const leftArm = leftArmObj.armPivot;
     const rightArm = rightArmObj.armPivot;
-    const middleFingerPivot = rightArmObj.fingers.middle;
+    const indexFingerObj = rightArmObj.fingers.index;
 
     // 3D Coiled Rusty Steel Rebar wrapped around Right Forearm + Protruding Tail!
     const rebarArmCoil = new THREE.Group();
@@ -714,16 +754,16 @@
 
     return {
       root, torso, leftLeg, rightLeg, leftArm, rightArm,
-      rebarArmCoil, rebarRings, rebarTailPivot, middleFingerPivot
+      rebarArmCoil, rebarRings, rebarTailPivot, indexFingerObj
     };
   }
 
   // --- First-Person Arms Rig (attached to Camera) ---
   function buildFirstPersonRig() {
     const fpRoot = new THREE.Group();
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd5966c, roughness: 0.6 });
-    const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.6 });
-    const rustyRebarMatLocal = rustyRebarMat;
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd5966c, roughness: 0.58 });
+    const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.56 });
+    const nailMat = new THREE.MeshStandardMaterial({ color: 0xe6baa0, roughness: 0.35 });
 
     function makeFpArm(side) {
       const arm = new THREE.Group();
@@ -732,36 +772,58 @@
       forearm.rotation.x = Math.PI / 2 - 0.2;
       arm.add(forearm);
 
-      // Palm + 5 visible fingers
+      // Articulated First-Person Hand: Wrist + Palm + Knuckles + 2-Joint Fingers
       const hand = new THREE.Group();
       hand.position.set(0, 0.07, -0.34);
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.16), skinMat);
+
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.14, 0.16), skinMat);
       hand.add(palm);
 
+      const knuckleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.2, 10), skinMat);
+      knuckleBar.rotation.z = Math.PI / 2;
+      knuckleBar.position.set(0, 0.02, -0.075);
+      hand.add(knuckleBar);
+
       const innerDir = -side;
-      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.12, 8), fingerMat);
-      thumb.position.set(innerDir * 0.11, 0.02, -0.02);
-      thumb.rotation.set(-0.6, 0, innerDir * -0.6);
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.13, 8), fingerMat);
+      thumb.position.set(innerDir * 0.11, 0.01, -0.02);
+      thumb.rotation.set(-0.65, 0, innerDir * -0.55);
       hand.add(thumb);
 
-      const fGeo = new THREE.CylinderGeometry(0.02, 0.024, 0.14, 8);
-      const mGeo = new THREE.CylinderGeometry(0.023, 0.026, 0.18, 8);
       const fingers = {};
       [
-        { x: innerDir * 0.068, geo: fGeo, name: "index" },
-        { x: innerDir * 0.022, geo: mGeo, name: "middle" },
-        { x: -innerDir * 0.022, geo: fGeo, name: "ring" },
-        { x: -innerDir * 0.068, geo: fGeo, name: "pinky" }
+        { x: innerDir * 0.072, len1: 0.085, len2: 0.075, rad: 0.023, name: "index" },
+        { x: innerDir * 0.024, len1: 0.095, len2: 0.08, rad: 0.024, name: "middle" },
+        { x: -innerDir * 0.024, len1: 0.088, len2: 0.075, rad: 0.023, name: "ring" },
+        { x: -innerDir * 0.072, len1: 0.072, len2: 0.06, rad: 0.02, name: "pinky" }
       ].forEach(spec => {
         const fp = new THREE.Group();
-        fp.position.set(spec.x, 0.01, -0.07);
-        const fm = new THREE.Mesh(spec.geo, fingerMat);
-        fm.rotation.x = Math.PI / 2;
-        fm.position.z = -0.07;
-        fp.add(fm);
-        fp.rotation.x = -0.95; // curled into fist by default
+        fp.position.set(spec.x, 0.015, -0.075);
+
+        const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(spec.rad * 0.92, spec.rad, spec.len1, 8), fingerMat);
+        seg1.rotation.x = Math.PI / 2;
+        seg1.position.z = -spec.len1 * 0.5;
+        fp.add(seg1);
+
+        const mid = new THREE.Group();
+        mid.position.z = -spec.len1;
+        const kn = new THREE.Mesh(new THREE.SphereGeometry(spec.rad * 0.95, 8, 8), fingerMat);
+        mid.add(kn);
+
+        const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(spec.rad * 0.8, spec.rad * 0.9, spec.len2, 8), fingerMat);
+        seg2.rotation.x = Math.PI / 2;
+        seg2.position.z = -spec.len2 * 0.5;
+        mid.add(seg2);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(spec.rad * 0.8, 8, 8), nailMat);
+        tip.position.z = -spec.len2;
+        mid.add(tip);
+
+        fp.rotation.x = -0.85;
+        mid.rotation.x = -0.9;
+        fp.add(mid);
         hand.add(fp);
-        fingers[spec.name] = fp;
+        fingers[spec.name] = { pivot: fp, midJoint: mid };
       });
 
       arm.add(hand);
@@ -772,7 +834,7 @@
     const fpRightObj = makeFpArm(1);
     const leftArm = fpLeftObj.arm;
     const rightArm = fpRightObj.arm;
-    const fpMiddleFinger = fpRightObj.fingers.middle;
+    const fpIndexFingerObj = fpRightObj.fingers.index;
 
     const fpRebarCoil = new THREE.Group();
     const fpRebarRings = [];
@@ -796,7 +858,7 @@
     fpRoot.add(leftArm, rightArm);
     fpRoot.visible = false;
     camera.add(fpRoot);
-    return { root: fpRoot, leftArm, rightArm, fpMiddleFinger, fpRebarCoil, fpRebarRings, fpRebarTailPivot };
+    return { root: fpRoot, leftArm, rightArm, fpIndexFingerObj, fpRebarCoil, fpRebarRings, fpRebarTailPivot };
   }
   const fpRig = buildFirstPersonRig();
 
@@ -1897,6 +1959,17 @@
     document.getElementById("menu-overlay").classList.remove("hidden");
   }
 
+  function setIndexFingerExtended(ext) {
+    if (player && player.indexFingerObj) {
+      player.indexFingerObj.pivot.rotation.x = ext ? -0.15 : 0.78;
+      player.indexFingerObj.midJoint.rotation.x = ext ? 0.0 : 0.85;
+    }
+    if (fpRig && fpRig.fpIndexFingerObj) {
+      fpRig.fpIndexFingerObj.pivot.rotation.x = ext ? 0.05 : -0.85;
+      fpRig.fpIndexFingerObj.midJoint.rotation.x = ext ? 0.0 : -0.9;
+    }
+  }
+
   // --- Main Loop ---
   let lastTime = performance.now();
   function animate(now) {
@@ -1977,8 +2050,7 @@
       if (player.rebarAnimTimer > 0) {
         player.rebarAnimTimer = Math.max(0, player.rebarAnimTimer - dt);
         const prog = 1 - player.rebarAnimTimer / REBAR_ANIM_DURATION; // 0 -> 1 over 5.9s
-        player.middleFingerPivot.rotation.x = 0.85;
-        fpRig.fpMiddleFinger.rotation.x = -0.95;
+        setIndexFingerExtended(false);
 
         if (prog < 0.22) {
           // Stage 1: Hold long straight rebar out in front — right forearm on one end, left hand holding the other end!
@@ -2064,13 +2136,11 @@
         if (player.attackType === "finger") {
           player.rightArm.rotation.set(-1.55, 0, 0);
           player.leftArm.rotation.set(0.25, 0, 0);
-          player.middleFingerPivot.rotation.x = -0.15; // Extend middle finger straight out from arm!
-          fpRig.fpMiddleFinger.rotation.x = 0.05; // Extend middle finger straight toward crosshair!
+          setIndexFingerExtended(true); // Extend index finger straight out!
           fpRig.rightArm.position.set(0.32, -0.22, -0.88);
           fpRig.leftArm.position.set(-0.42, -0.36, -0.58);
         } else if (player.attackType === "groundFist") {
-          player.middleFingerPivot.rotation.x = 0.85;
-          fpRig.fpMiddleFinger.rotation.x = -0.95;
+          setIndexFingerExtended(false);
           // 3-phase Top-to-Bottom Overhead Right-Fist Concrete Slam!
           const p = 1 - player.attackTimer / 0.48; // 0 -> 1
           if (p < 0.32) {
@@ -2106,8 +2176,7 @@
             fpRig.leftArm.position.set(-0.42, -0.34, -0.58);
           }
         } else {
-          player.middleFingerPivot.rotation.x = 0.85;
-          fpRig.fpMiddleFinger.rotation.x = -0.95;
+          setIndexFingerExtended(false);
           // 3-phase Right-Handed Strongman Power Punch: Wind-up -> Explosive Strike -> Recovery
           const p = 1 - player.attackTimer / 0.48; // 0 -> 1
           if (p < 0.25) {
@@ -2142,8 +2211,7 @@
         }
       } else {
         player.root.position.y = 0;
-        player.middleFingerPivot.rotation.x = 0.85;
-        fpRig.fpMiddleFinger.rotation.x = -0.95;
+        setIndexFingerExtended(false);
         player.torso.rotation.set(0, player.torso.rotation.y * 0.85, 0);
         player.leftArm.rotation.set(moving ? -Math.sin(player.walkPhase) * 0.45 : 0, 0, 0);
         player.rightArm.rotation.set(moving ? Math.sin(player.walkPhase) * 0.45 : 0, 0, 0);
