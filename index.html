@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ABİ — Elmin Mehdiyev 3D</title>
+  <style>
+    :root {
+      --bg-dark: #0b0e14;
+      --panel: rgba(16, 21, 30, 0.88);
+      --border: rgba(255, 196, 61, 0.35);
+      --gold: #ffc43d;
+      --red: #ef233c;
+      --cyan: #00b4d8;
+      --green: #06d6a0;
+      --text: #f8f9fa;
+      --muted: #adb5bd;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-dark);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+
+    #game-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    }
+
+    /* Language Pills */
+    .lang-bar {
+      display: flex; gap: 8px; justify-content: center; margin-bottom: 14px;
+    }
+    .lang-btn {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .lang-btn.active, .lang-btn:hover {
+      background: var(--gold);
+      color: #111;
+      border-color: var(--gold);
+    }
+
+    /* Overlays */
+    .overlay {
+      position: fixed; inset: 0;
+      background: radial-gradient(circle at center, rgba(16,22,34,0.82), rgba(7,9,14,0.96));
+      display: flex; align-items: center; justify-content: center;
+      z-index: 30;
+      padding: 20px;
+      backdrop-filter: blur(6px);
+    }
+    .overlay.hidden { display: none; }
+
+    .card {
+      width: 100%; max-width: 720px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 32px;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+      text-align: center;
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+
+    .tricolor-bar {
+      height: 5px; width: 140px; margin: 0 auto 14px; border-radius: 999px;
+      background: linear-gradient(90deg, #00b5e2 0% 33%, #ef3340 33% 66%, #509e2f 66% 100%);
+    }
+
+    .hero-avatar {
+      width: 96px; height: 96px; border-radius: 50%;
+      object-fit: cover; object-position: center top;
+      border: 3px solid var(--gold);
+      box-shadow: 0 6px 20px rgba(255, 196, 61, 0.35);
+      margin: 0 auto 10px; display: block;
+    }
+
+    .title-main {
+      font-size: clamp(44px, 7vw, 72px);
+      font-weight: 900;
+      letter-spacing: 6px;
+      background: linear-gradient(180deg, #fff 15%, var(--gold) 85%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      line-height: 1;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 14px; font-weight: 700; letter-spacing: 2px;
+      color: var(--cyan); margin-bottom: 10px;
+    }
+
+    .hero-badge {
+      display: inline-block;
+      background: rgba(239, 35, 60, 0.18);
+      border: 1px solid rgba(239, 35, 60, 0.5);
+      color: #ffccd5;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12px; font-weight: 700;
+      margin-bottom: 18px;
+    }
+
+    .mission-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px; margin: 16px 0 20px; text-align: left;
+    }
+    .mission-card {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      padding: 14px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .mission-card:hover, .mission-card.selected {
+      border-color: var(--gold);
+      background: rgba(255, 196, 61, 0.1);
+      transform: translateY(-2px);
+    }
+    .mission-num {
+      font-size: 11px; font-weight: 800; color: var(--gold); letter-spacing: 1px;
+    }
+    .mission-name {
+      font-size: 15px; font-weight: 800; margin: 4px 0 6px;
+    }
+    .mission-desc {
+      font-size: 12px; color: var(--muted); line-height: 1.4;
+    }
+
+    .controls-box {
+      background: rgba(0,0,0,0.35);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 20px;
+      text-align: left;
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: #dee2e6;
+    }
+    .controls-box h4 {
+      font-size: 12px; letter-spacing: 1.5px; color: var(--gold); margin-bottom: 6px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #ffc43d, #ff9f1c);
+      color: #111;
+      border: none;
+      padding: 14px 36px;
+      font-size: 17px; font-weight: 900; letter-spacing: 1.5px;
+      border-radius: 12px;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(255, 196, 61, 0.35);
+      transition: 0.2s;
+    }
+    .btn-primary:hover { transform: scale(1.03); }
+
+    .btn-secondary {
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.22);
+      padding: 12px 24px;
+      font-size: 14px; font-weight: 700;
+      border-radius: 10px;
+      cursor: pointer;
+      margin: 6px;
+      transition: 0.2s;
+    }
+    .btn-secondary:hover { background: rgba(255,255,255,0.18); }
+
+    /* In-Game HUD */
+    #hud {
+      position: fixed; inset: 0; pointer-events: none; z-index: 15;
+    }
+    #hud.hidden { display: none; }
+
+    .hud-top {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      padding: 14px 18px; gap: 12px; flex-wrap: wrap;
+    }
+
+    .hud-box {
+      background: rgba(12, 16, 24, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 10px 14px;
+      backdrop-filter: blur(6px);
+      pointer-events: auto;
+    }
+
+    .stat-row {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 6px;
+    }
+    .stat-row:last-child { margin-bottom: 0; }
+    .stat-label {
+      font-size: 11px; font-weight: 800; width: 64px; color: var(--muted);
+    }
+    .bar-wrap {
+      width: 165px; height: 12px; background: rgba(255,255,255,0.1);
+      border-radius: 999px; overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%; width: 100%; transition: width 0.15s ease;
+    }
+    .bar-hp { background: linear-gradient(90deg, #ef233c, #ff4d6d); }
+    .bar-rebar { background: linear-gradient(90deg, #00b4d8, #90e0ef); }
+
+    .rebar-pill {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px; font-weight: 800;
+      background: rgba(0, 180, 216, 0.22);
+      border: 1px solid var(--cyan);
+      color: #90e0ef;
+    }
+    .rebar-pill.hidden { display: none; }
+
+    .objectives-box {
+      min-width: 240px; max-width: 320px;
+    }
+    .obj-title {
+      font-size: 12px; font-weight: 900; color: var(--gold); letter-spacing: 1px;
+      margin-bottom: 6px;
+    }
+    .obj-item {
+      font-size: 12.5px; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 10px;
+    }
+    .obj-item.done { color: var(--green); text-decoration: line-through; opacity: 0.8; }
+
+    .hud-right {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    }
+    .score-pill {
+      font-size: 15px; font-weight: 900; color: var(--gold);
+    }
+
+    /* Callout Banner */
+    #callout {
+      position: fixed; top: 20%; left: 50%; transform: translate(-50%, -50%) scale(0.9);
+      font-size: clamp(22px, 4vw, 38px); font-weight: 900;
+      color: var(--gold);
+      text-shadow: 0 4px 18px rgba(0,0,0,0.85);
+      pointer-events: none; opacity: 0; transition: 0.25s;
+      z-index: 20; letter-spacing: 2px; text-align: center;
+    }
+    #callout.show { opacity: 1; transform: translate(-50%, -50%) scale(1.06); }
+
+    /* Pull Prompt */
+    #pull-prompt {
+      position: fixed; bottom: 110px; left: 50%; transform: translateX(-50%);
+      background: rgba(239, 35, 60, 0.9); color: #fff;
+      padding: 10px 20px; border-radius: 999px; font-weight: 800; font-size: 14px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+      z-index: 20; pointer-events: none;
+    }
+    #pull-prompt.hidden { display: none; }
+
+    /* Bottom Action Bar */
+    .action-bar {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 10px; pointer-events: auto;
+    }
+    .act-btn {
+      background: rgba(16, 21, 30, 0.85);
+      border: 2px solid rgba(255,255,255,0.2);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px; font-weight: 800;
+      cursor: pointer;
+      transition: 0.15s;
+      min-width: 105px;
+    }
+    .act-btn:hover { border-color: var(--gold); transform: translateY(-2px); }
+    .act-btn.cooldown { opacity: 0.5; }
+    .act-btn.finger { border-color: #ef233c; }
+    .act-btn.fist { border-color: #ffc43d; }
+    .act-btn.rebar { border-color: #00b4d8; }
+    .act-btn.pull { border-color: #06d6a0; }
+
+    /* First-Person Crosshair */
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 10px; height: 10px; border-radius: 50%;
+      background: rgba(255, 196, 61, 0.9);
+      border: 2px solid rgba(0, 0, 0, 0.75);
+      pointer-events: none; z-index: 16;
+    }
+    #crosshair.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-box">
+        <div class="stat-row">
+          <span class="stat-label" id="hud-hp-lbl">CAN</span>
+          <div class="bar-wrap"><div class="bar-fill bar-hp" id="hud-hp-bar"></div></div>
+          <span id="hud-hp-val" style="font-size:12px;font-weight:800;">100</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label" id="hud-rebar-lbl">ARMATUR</span>
+          <div class="bar-wrap"><div class="bar-fill bar-rebar" id="hud-rebar-bar" style="width:0%"></div></div>
+          <span id="hud-rebar-val" style="font-size:12px;font-weight:800;">0</span>
+        </div>
+        <div class="rebar-pill hidden" id="rebar-active-pill">ARMATUR AKTİV!</div>
+      </div>
+
+      <div class="hud-box objectives-box">
+        <div class="obj-title" id="hud-mission-title">MİSSİYA 1</div>
+        <div id="hud-objectives"></div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-box score-pill">
+          <span id="hud-score-lbl">XAL</span>: <span id="hud-score-val">0</span>
+        </div>
+        <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-cam">Kamera [V]: 3-cü Şəxs</button>
+        <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-pause">PAUZA</button>
+      </div>
+    </div>
+
+    <div id="crosshair" class="hidden"></div>
+    <div id="callout"></div>
+    <div id="pull-prompt" class="hidden"></div>
+
+    <div class="action-bar">
+      <button class="act-btn finger" id="act-finger">Barmaq [E]</button>
+      <button class="act-btn fist" id="act-fist">Yumruq [Klik]</button>
+      <button class="act-btn rebar" id="act-rebar">Armatur [L]</button>
+      <button class="act-btn pull" id="act-pull">Çək [Q]</button>
+    </div>
+  </div>
+
+  <!-- MAIN MENU -->
+  <div id="menu-overlay" class="overlay">
+    <div class="card">
+      <div class="tricolor-bar"></div>
+      <div class="lang-bar">
+        <button class="lang-btn active" data-lang="az">AZ</button>
+        <button class="lang-btn" data-lang="tr">TR</button>
+        <button class="lang-btn" data-lang="en">EN</button>
+      </div>
+      <img src="elmin.jpg" alt="Elmin Mehdiyev" class="hero-avatar" />
+      <div class="title-main" id="ui-title">ABİ</div>
+      <div class="subtitle" id="ui-subtitle">ELMİN MEHDİYEV • PƏHLƏVANIN GÜCÜ</div>
+      <div class="hero-badge" id="ui-badge">Azərbaycanın Dəmir Adamı • 145 KQ Güc</div>
+
+      <div class="mission-grid" id="mission-grid"></div>
+
+      <div class="controls-box">
+        <h4 id="ui-ctrl-title">İDARƏETMƏ</h4>
+        <div id="ui-ctrl-list"></div>
+      </div>
+
+      <button class="btn-primary" id="btn-start">OYUNA BAŞLA</button>
+    </div>
+  </div>
+
+  <!-- PAUSE / RESULT MODAL -->
+  <div id="modal-overlay" class="overlay hidden">
+    <div class="card" style="max-width:460px;">
+      <div class="tricolor-bar"></div>
+      <div class="lang-bar">
+        <button class="lang-btn active" data-lang="az">AZ</button>
+        <button class="lang-btn" data-lang="tr">TR</button>
+        <button class="lang-btn" data-lang="en">EN</button>
+      </div>
+      <h2 id="modal-title" style="font-size:28px;font-weight:900;color:var(--gold);margin-bottom:10px;">PAUZA</h2>
+      <p id="modal-desc" style="color:var(--muted);font-size:14px;margin-bottom:22px;"></p>
+      <div id="modal-actions"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="i18n.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
