@@ -618,7 +618,7 @@
 
     torso.add(headGroup);
 
-    // Massive Thick Arms & Forearms (matching photo)
+    // Massive Thick Arms & Forearms with Visible 5-Finger Hands
     function makeArm(side) {
       const armPivot = new THREE.Group();
       armPivot.position.set(side * 1.28, 0.58, 0);
@@ -638,13 +638,46 @@
       forearm.castShadow = true;
       armPivot.add(forearm);
 
-      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 12), skinMat);
-      fist.scale.set(1.0, 0.88, 1.05);
-      fist.position.set(0, -1.28, 0.09);
-      fist.castShadow = true;
-      armPivot.add(fist);
+      // Palm + 5 distinct 3D fingers
+      const handGroup = new THREE.Group();
+      handGroup.position.set(0, -1.24, 0.08);
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.22), skinMat);
+      palm.castShadow = true;
+      handGroup.add(palm);
 
-      return { armPivot, fist };
+      const fingerGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.2, 8);
+      const midGeo = new THREE.CylinderGeometry(0.036, 0.04, 0.26, 8);
+      const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.6 });
+
+      // side === -1 is Right Arm (inner thumb is +X), side === 1 is Left Arm (inner thumb is -X)
+      const innerDir = -side;
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.17, 8), fingerMat);
+      thumb.position.set(innerDir * 0.17, -0.04, 0.06);
+      thumb.rotation.set(0.5, 0, innerDir * -0.55);
+      handGroup.add(thumb);
+
+      const fingerSpecs = [
+        { x: innerDir * 0.105, geo: fingerGeo, name: "index" },
+        { x: innerDir * 0.035, geo: midGeo, name: "middle" },
+        { x: -innerDir * 0.035, geo: fingerGeo, name: "ring" },
+        { x: -innerDir * 0.105, geo: fingerGeo, name: "pinky" }
+      ];
+      const fingers = {};
+      fingerSpecs.forEach(spec => {
+        const fPivot = new THREE.Group();
+        fPivot.position.set(spec.x, -0.1, 0.04);
+        const fMesh = new THREE.Mesh(spec.geo, fingerMat);
+        fMesh.position.y = -0.09;
+        fMesh.castShadow = true;
+        fPivot.add(fMesh);
+        // Curled into fist by default
+        fPivot.rotation.x = 0.85;
+        handGroup.add(fPivot);
+        fingers[spec.name] = fPivot;
+      });
+
+      armPivot.add(handGroup);
+      return { armPivot, handGroup, fingers };
     }
 
     // Character faces +Z: -X is character's RIGHT side, +X is character's LEFT side
@@ -652,16 +685,7 @@
     const rightArmObj = makeArm(-1);
     const leftArm = leftArmObj.armPivot;
     const rightArm = rightArmObj.armPivot;
-
-    // Extended Index Finger (shown during Finger Burst!)
-    const indexFinger = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.042, 0.048, 0.34, 8),
-      skinMat
-    );
-    indexFinger.rotation.x = Math.PI / 2;
-    indexFinger.position.set(0, -1.28, 0.3);
-    indexFinger.visible = false;
-    rightArm.add(indexFinger);
+    const middleFingerPivot = rightArmObj.fingers.middle;
 
     // 3D Coiled Rusty Steel Rebar wrapped around Right Forearm + Protruding Tail!
     const rebarArmCoil = new THREE.Group();
@@ -690,7 +714,7 @@
 
     return {
       root, torso, leftLeg, rightLeg, leftArm, rightArm,
-      rebarArmCoil, rebarRings, rebarTailPivot, indexFinger
+      rebarArmCoil, rebarRings, rebarTailPivot, middleFingerPivot
     };
   }
 
@@ -698,6 +722,8 @@
   function buildFirstPersonRig() {
     const fpRoot = new THREE.Group();
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xd5966c, roughness: 0.6 });
+    const fingerMat = new THREE.MeshStandardMaterial({ color: 0xc98b66, roughness: 0.6 });
+    const rustyRebarMatLocal = rustyRebarMat;
 
     function makeFpArm(side) {
       const arm = new THREE.Group();
@@ -706,21 +732,47 @@
       forearm.rotation.x = Math.PI / 2 - 0.2;
       arm.add(forearm);
 
-      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), skinMat);
-      fist.scale.set(1.0, 0.9, 1.1);
-      fist.position.set(0, 0.07, -0.36);
-      arm.add(fist);
-      return arm;
+      // Palm + 5 visible fingers
+      const hand = new THREE.Group();
+      hand.position.set(0, 0.07, -0.34);
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.16), skinMat);
+      hand.add(palm);
+
+      const innerDir = -side;
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.12, 8), fingerMat);
+      thumb.position.set(innerDir * 0.11, 0.02, -0.02);
+      thumb.rotation.set(-0.6, 0, innerDir * -0.6);
+      hand.add(thumb);
+
+      const fGeo = new THREE.CylinderGeometry(0.02, 0.024, 0.14, 8);
+      const mGeo = new THREE.CylinderGeometry(0.023, 0.026, 0.18, 8);
+      const fingers = {};
+      [
+        { x: innerDir * 0.068, geo: fGeo, name: "index" },
+        { x: innerDir * 0.022, geo: mGeo, name: "middle" },
+        { x: -innerDir * 0.022, geo: fGeo, name: "ring" },
+        { x: -innerDir * 0.068, geo: fGeo, name: "pinky" }
+      ].forEach(spec => {
+        const fp = new THREE.Group();
+        fp.position.set(spec.x, 0.01, -0.07);
+        const fm = new THREE.Mesh(spec.geo, fingerMat);
+        fm.rotation.x = Math.PI / 2;
+        fm.position.z = -0.07;
+        fp.add(fm);
+        fp.rotation.x = -0.95; // curled into fist by default
+        hand.add(fp);
+        fingers[spec.name] = fp;
+      });
+
+      arm.add(hand);
+      return { arm, fingers };
     }
 
-    const leftArm = makeFpArm(-1);
-    const rightArm = makeFpArm(1);
-
-    const fpIndexFinger = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.22, 8), skinMat);
-    fpIndexFinger.rotation.x = Math.PI / 2;
-    fpIndexFinger.position.set(0, 0.09, -0.52);
-    fpIndexFinger.visible = false;
-    rightArm.add(fpIndexFinger);
+    const fpLeftObj = makeFpArm(-1);
+    const fpRightObj = makeFpArm(1);
+    const leftArm = fpLeftObj.arm;
+    const rightArm = fpRightObj.arm;
+    const fpMiddleFinger = fpRightObj.fingers.middle;
 
     const fpRebarCoil = new THREE.Group();
     const fpRebarRings = [];
@@ -744,7 +796,7 @@
     fpRoot.add(leftArm, rightArm);
     fpRoot.visible = false;
     camera.add(fpRoot);
-    return { root: fpRoot, leftArm, rightArm, fpIndexFinger, fpRebarCoil, fpRebarRings, fpRebarTailPivot };
+    return { root: fpRoot, leftArm, rightArm, fpMiddleFinger, fpRebarCoil, fpRebarRings, fpRebarTailPivot };
   }
   const fpRig = buildFirstPersonRig();
 
@@ -1331,9 +1383,8 @@
     if (gameState !== "playing" || player.fingerCd > 0) return;
     ensureAudio();
     player.fingerCd = 0.28;
-    player.attackTimer = 0.24;
+    player.attackTimer = 0.26;
     player.attackType = "finger";
-    if (player.indexFinger) player.indexFinger.visible = true;
     sfx.finger();
     playAbiVoice();
 
@@ -1605,6 +1656,103 @@
     }
   });
 
+  // --- Virtual Joystick & Fullscreen State ---
+  const joyVec = { x: 0, y: 0 };
+  let joyTouchId = null;
+  let lookTouchId = null;
+  let lastLookX = 0, lastLookY = 0;
+
+  const joyEl = document.getElementById("touch-joystick");
+  const joyKnob = document.getElementById("joystick-knob");
+  const JOY_MAX = 36;
+
+  joyEl.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateJoystick(t);
+  }, { passive: false });
+
+  window.addEventListener("touchmove", (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        updateJoystick(t);
+      } else if (t.identifier === lookTouchId && gameState === "playing" && cameraMode === "1p") {
+        const dx = t.clientX - lastLookX;
+        const dy = t.clientY - lastLookY;
+        lastLookX = t.clientX;
+        lastLookY = t.clientY;
+        fpYaw -= dx * 0.005;
+        fpPitch = THREE.MathUtils.clamp(fpPitch - dy * 0.004, -0.75, 0.55);
+      }
+    }
+  }, { passive: false });
+
+  function resetJoystick(e) {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        joyTouchId = null;
+        joyVec.x = 0; joyVec.y = 0;
+        joyKnob.style.transform = "translate(0px, 0px)";
+      }
+      if (t.identifier === lookTouchId) {
+        lookTouchId = null;
+      }
+    }
+  }
+  window.addEventListener("touchend", resetJoystick);
+  window.addEventListener("touchcancel", resetJoystick);
+
+  function updateJoystick(touch) {
+    const rect = joyEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = touch.clientX - cx;
+    let dy = touch.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > JOY_MAX) {
+      dx = (dx / dist) * JOY_MAX;
+      dy = (dy / dist) * JOY_MAX;
+    }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyVec.x = dx / JOY_MAX;
+    joyVec.y = dy / JOY_MAX;
+  }
+
+  canvas.addEventListener("touchstart", (e) => {
+    if (gameState === "playing" && cameraMode === "1p" && lookTouchId === null) {
+      const t = e.changedTouches[0];
+      lookTouchId = t.identifier;
+      lastLookX = t.clientX;
+      lastLookY = t.clientY;
+    }
+  }, { passive: true });
+
+  function toggleFullscreen() {
+    const docEl = document.documentElement;
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (docEl.requestFullscreen) docEl.requestFullscreen().catch(() => { });
+      else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => { });
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  }
+
+  function updateFullscreenLabels() {
+    const t = I18N[currentLang];
+    const isFull = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    const lbl = isFull ? t.exitFullscreenBtn : t.fullscreenBtn;
+    const b1 = document.getElementById("btn-fullscreen");
+    const b2 = document.getElementById("btn-fullscreen-menu");
+    if (b1) b1.textContent = lbl;
+    if (b2) b2.textContent = lbl;
+  }
+  document.addEventListener("fullscreenchange", updateFullscreenLabels);
+  document.addEventListener("webkitfullscreenchange", updateFullscreenLabels);
+  document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
+  document.getElementById("btn-fullscreen-menu").addEventListener("click", toggleFullscreen);
+
   document.getElementById("act-finger").addEventListener("click", doFingerBurst);
   document.getElementById("act-fist").addEventListener("click", doHeavyFist);
   document.getElementById("act-rebar").addEventListener("click", doRebarWrap);
@@ -1662,6 +1810,7 @@
       btn.classList.toggle("active", btn.dataset.lang === currentLang);
     });
 
+    updateFullscreenLabels();
     if (player) updateHUD();
   }
 
@@ -1674,6 +1823,11 @@
 
   document.getElementById("btn-start").addEventListener("click", () => {
     ensureAudio();
+    if (window.matchMedia("(pointer: coarse)").matches && !document.fullscreenElement) {
+      const docEl = document.documentElement;
+      if (docEl.requestFullscreen) docEl.requestFullscreen().catch(() => { });
+      else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+    }
     document.getElementById("menu-overlay").classList.add("hidden");
     document.getElementById("hud").classList.remove("hidden");
     score = 0;
@@ -1764,9 +1918,10 @@
         }
       }
 
-      // Movement (3rd-Person vs 1st-Person)
+      // Movement (3rd-Person vs 1st-Person, Keyboard + Virtual Joystick)
       let mx = 0, mz = 0;
       let moving = false;
+      const hasJoy = Math.hypot(joyVec.x, joyVec.y) > 0.12;
       if (cameraMode === "1p") {
         // Keyboard turn fallback in 1P mode
         if (keys["arrowleft"]) fpYaw += 2.2 * dt;
@@ -1777,8 +1932,12 @@
         if (keys["s"] || keys["arrowdown"]) fwdInput -= 1;
         if (keys["a"]) strafeInput -= 1;
         if (keys["d"]) strafeInput += 1;
+        if (hasJoy) {
+          fwdInput -= joyVec.y;
+          strafeInput += joyVec.x;
+        }
 
-        if (fwdInput !== 0 || strafeInput !== 0) {
+        if (Math.hypot(fwdInput, strafeInput) > 0.05) {
           const sinY = Math.sin(fpYaw);
           const cosY = Math.cos(fpYaw);
           mx = fwdInput * sinY - strafeInput * cosY;
@@ -1791,7 +1950,11 @@
         if (keys["s"] || keys["arrowdown"]) mz += 1;
         if (keys["a"] || keys["arrowleft"]) mx -= 1;
         if (keys["d"] || keys["arrowright"]) mx += 1;
-        moving = mx !== 0 || mz !== 0;
+        if (hasJoy) {
+          mx += joyVec.x;
+          mz += joyVec.y;
+        }
+        moving = Math.hypot(mx, mz) > 0.05;
       }
 
       if (moving) {
@@ -1814,8 +1977,8 @@
       if (player.rebarAnimTimer > 0) {
         player.rebarAnimTimer = Math.max(0, player.rebarAnimTimer - dt);
         const prog = 1 - player.rebarAnimTimer / REBAR_ANIM_DURATION; // 0 -> 1 over 5.9s
-        if (player.indexFinger) player.indexFinger.visible = false;
-        fpRig.fpIndexFinger.visible = false;
+        player.middleFingerPivot.rotation.x = 0.85;
+        fpRig.fpMiddleFinger.rotation.x = -0.95;
 
         if (prog < 0.22) {
           // Stage 1: Hold long straight rebar out in front — right forearm on one end, left hand holding the other end!
@@ -1901,12 +2064,13 @@
         if (player.attackType === "finger") {
           player.rightArm.rotation.set(-1.55, 0, 0);
           player.leftArm.rotation.set(0.25, 0, 0);
-          fpRig.fpIndexFinger.visible = true;
+          player.middleFingerPivot.rotation.x = -0.15; // Extend middle finger straight out from arm!
+          fpRig.fpMiddleFinger.rotation.x = 0.05; // Extend middle finger straight toward crosshair!
           fpRig.rightArm.position.set(0.32, -0.22, -0.88);
           fpRig.leftArm.position.set(-0.42, -0.36, -0.58);
         } else if (player.attackType === "groundFist") {
-          if (player.indexFinger) player.indexFinger.visible = false;
-          fpRig.fpIndexFinger.visible = false;
+          player.middleFingerPivot.rotation.x = 0.85;
+          fpRig.fpMiddleFinger.rotation.x = -0.95;
           // 3-phase Top-to-Bottom Overhead Right-Fist Concrete Slam!
           const p = 1 - player.attackTimer / 0.48; // 0 -> 1
           if (p < 0.32) {
@@ -1942,8 +2106,8 @@
             fpRig.leftArm.position.set(-0.42, -0.34, -0.58);
           }
         } else {
-          if (player.indexFinger) player.indexFinger.visible = false;
-          fpRig.fpIndexFinger.visible = false;
+          player.middleFingerPivot.rotation.x = 0.85;
+          fpRig.fpMiddleFinger.rotation.x = -0.95;
           // 3-phase Right-Handed Strongman Power Punch: Wind-up -> Explosive Strike -> Recovery
           const p = 1 - player.attackTimer / 0.48; // 0 -> 1
           if (p < 0.25) {
@@ -1978,6 +2142,8 @@
         }
       } else {
         player.root.position.y = 0;
+        player.middleFingerPivot.rotation.x = 0.85;
+        fpRig.fpMiddleFinger.rotation.x = -0.95;
         player.torso.rotation.set(0, player.torso.rotation.y * 0.85, 0);
         player.leftArm.rotation.set(moving ? -Math.sin(player.walkPhase) * 0.45 : 0, 0, 0);
         player.rightArm.rotation.set(moving ? Math.sin(player.walkPhase) * 0.45 : 0, 0, 0);
