@@ -170,9 +170,9 @@ window.ElminRig = (() => {
   }
 
   const WRAP = TAU * 3;
-  const ROD_LEN = 1.8;
+  const ROD_LEN = 1.75;
   const ROD_STUB = 0.13;
-  const coilX = (a) => a < Math.PI ? -0.075 + 0.085 * smooth(a / Math.PI) : 0.01 + (a - Math.PI) / (WRAP - Math.PI) * 0.21;
+  const coilX = (a) => a < Math.PI ? -0.075 + 0.085 * smooth(a / Math.PI) : 0.01 + (a - Math.PI) / (WRAP - Math.PI) * 0.17;
   const coilR = (a, x) => a < 2 ? lerp(0.03, 0.06, smooth(a / 2)) : 0.06 + Math.max(0, x) * 0.13;
   const COIL = (() => {
     const steps = 360, table = [0];
@@ -337,7 +337,7 @@ window.ElminRig = (() => {
       place("Head"); turn("Head", dd.clone().multiply(rest.Head.q));
       [["RightShoulder", -1, p.lift[0]], ["LeftShoulder", 1, p.lift[1]]].forEach(([n, s, k]) => {
         place(n);
-        turn(n, dc.clone().multiply(Q().setFromAxisAngle(AZ, s * k)).multiply(rest[n].q));
+        turn(n, dc.clone().multiply(Q().setFromAxisAngle(AZ, s * k)).multiply(Q().setFromAxisAngle(AY, -s * p.push[s < 0 ? 0 : 1])).multiply(rest[n].q));
       });
       const toBody = (a) => vec(a).sub(rest.Spine2.p).applyQuaternion(dc).add(cur.Spine2.p);
       const spin = (a) => vec(a).applyQuaternion(dc);
@@ -371,7 +371,7 @@ window.ElminRig = (() => {
 
   const flip = (a) => [-a[0], a[1], a[2]];
   const IDLE = {
-    hip: [0, -0.014, 0], hipR: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], lift: [0, 0],
+    hip: [0, -0.014, 0], hipR: [0, 0, 0], chest: [0, 0, 0], head: [0, 0, 0], lift: [0, 0], push: [0, 0],
     rh: [-0.385, 0.94, 0.02], rp: [-0.5, 0, -1], rf: [-0.02, -1, 0.14], rn: [1, 0, -0.25], rc: [0.5, 0, 0],
     lh: [0.385, 0.94, 0.02], lp: [0.5, 0, -1], lf: [0.02, -1, 0.14], ln: [-1, 0, -0.25], lc: [0.5, 0, 0],
     rfoot: [-0.21, 0.123, -0.05, 0, 0.2], lfoot: [0.21, 0.123, -0.05, 0, -0.2]
@@ -439,7 +439,7 @@ window.ElminRig = (() => {
   };
   const BAR_HOLD = {
     hip: [0, -0.05, 0], hipR: [0, -0.06, 0], chest: [0.02, -0.1, 0], head: [0.18, 0.02, 0], lift: [0.05, 0.05],
-    rh: [-0.12, 1.28, 0.32], rp: [-0.85, -0.65, -0.1], rf: [0.2, 0, 1], rn: [0, -1, 0], rc: [1.3, 0, 1],
+    rh: [-0.05, 1.29, 0.4], rp: [-0.4, -1, -0.1], rf: [0.2, 0, 1], rn: [0, -1, 0], rc: [1.4, 0, 1],
     lh: [0.2, 1.24, 0.28], lp: [0.9, -0.5, -0.2], lf: [0, 0, 1], ln: [0, -1, 0], lc: [1.25, 0, 0],
     rfoot: [-0.25, 0.123, -0.1, 0, 0.15], lfoot: [0.24, 0.123, 0.06, 0, -0.15]
   };
@@ -561,23 +561,36 @@ window.ElminRig = (() => {
     return p;
   }
 
-  const NEAR = 100 / 360 * TAU;
-  const WRAP_SEGS = (() => {
-    const segs = [];
-    let a = 0, t = 0;
-    const push = (to, d) => { segs.push([t, t + d, a, to]); t += d; a = to; };
-    push(NEAR, 0.55);
-    for (let i = 1; i <= 3; i++) {
-      push(TAU * i - NEAR, 0.42);
-      push(i === 3 ? TAU * 3 : TAU * i + NEAR, i === 3 ? 0.6 : 1);
-    }
-    return segs.map(s => [s[0] / t, s[1] / t, s[2], s[3]]);
+  const DEG = TAU / 360;
+  const WIND_START = 0.95, WIND_END = 4.25;
+  const STROKES = (() => {
+    const R = 60;
+    const list = [
+      [0.56, 0, 265, 5, -R], [0.42, 265, 265, -R, R],
+      [0.66, 265, 625, R, -R], [0.42, 625, 625, -R, R],
+      [0.66, 625, 985, R, -R], [0.4, 985, 985, -R, R],
+      [0.28, 985, 1080, R, 15]
+    ];
+    const total = list.reduce((n, k) => n + k[0], 0);
+    let at = 0;
+    return list.map(([time, a0, a1, r0, r1]) => {
+      const from = at;
+      at += time / total;
+      return { from, to: at, a0: a0 * DEG, a1: a1 * DEG, r0: r0 * DEG, r1: r1 * DEG, hold: a1 > a0 };
+    });
   })();
-  function wrapAngle(u) {
-    u = clamp(u);
-    const s = WRAP_SEGS.find(k => u <= k[1]) || WRAP_SEGS[WRAP_SEGS.length - 1];
-    const t = clamp((u - s[0]) / (s[1] - s[0]));
-    return lerp(s[2], s[3], t - Math.sin(t * TAU) / TAU * 0.6);
+  function wind(t) {
+    const u = clamp((t - WIND_START) / (WIND_END - WIND_START));
+    const k = STROKES.find(q => u <= q.to) || STROKES[STROKES.length - 1];
+    const raw = clamp((u - k.from) / (k.to - k.from)), e = smooth(raw);
+    const angle = lerp(k.a0, k.a1, e), roll = lerp(k.r0, k.r1, e);
+    const rod = angle + roll;
+    return {
+      angle, roll, rod, raw, hold: k.hold,
+      hand: k.hold ? rod : lerp(k.a0 + k.r0, k.a1 + k.r1 - TAU, e),
+      effort: k.hold && t > WIND_START && t < WIND_END ? Math.sin(Math.PI * raw) : 0,
+      since: k.hold ? 0 : raw * (k.to - k.from) * (WIND_END - WIND_START)
+    };
   }
 
   function rebarPose(t) {
@@ -586,59 +599,67 @@ window.ElminRig = (() => {
     blend(p, BAR_HOLD, span(t, 0.12, 0.6));
     const strain = span(t, 0.55, 0.8) * (1 - span(t, 4.1, 4.35));
     const shake = Math.sin(t * 47) * 0.0035 * strain;
-    const angle = wrapAngle((t - 1.15) / 3.1);
-    const turnPart = ((angle % TAU) + TAU) % TAU;
-    const pushUp = Math.cos(turnPart);
-    p.rh[1] += shake + strain * (0.03 + 0.035 * Math.sin(turnPart - 0.6));
-    p.rh[0] += shake * 0.6 + strain * 0.025 * Math.sin(turnPart);
-    p.chest[1] += strain * (-0.1 + 0.16 * Math.sin(turnPart));
-    p.chest[0] += strain * 0.07 * (1 - pushUp);
-    p.chest[2] += strain * 0.05 * Math.sin(turnPart) + shake * 3;
-    p.hip[1] -= strain * (0.03 + 0.02 * (1 - pushUp));
-    p.head[0] += strain * 0.05; p.head[2] = shake * 5 + strain * 0.05 * Math.sin(turnPart);
+    const w = wind(t);
+    const done = 1 - span(t, WIND_END, 4.5);
+    const roll = w.roll * done;
+    const c = Math.cos(w.hand), sn = Math.sin(w.hand), swing = -Math.cos(w.hand - 85 * DEG + Math.PI / 2);
+    const right = 0.5 - 0.5 * c;
+    p.push[1] += strain * 0.6 * right; p.push[0] += strain * 0.33;
+    p.rh[0] += strain * (0.14 * right - 0.12); p.rh[1] += strain * 0.18; p.rh[2] += strain * 0.018;
+    p.rh[0] += shake * 0.6 - w.effort * sn * 0.028;
+    p.rh[1] += shake + strain * 0.02 + w.effort * c * 0.03;
+    p.rf[0] = lerp(p.rf[0], 0.8, strain); p.rp = lerp3(p.rp, [-0.1, -1, -0.38], strain);
+    p.rn = [0.92 * Math.sin(roll), -Math.cos(roll), -0.34 * Math.sin(roll)];
+    p.chest[1] += strain * (-0.04 - 0.13 * swing);
+    p.chest[0] += strain * (0.32 - 0.04 * c);
+    p.chest[2] += strain * -0.035 * swing + shake * 3;
+    p.lift[1] += strain * 0.12 * Math.max(0, sn);
+    p.hip[0] -= strain * 0.018 * swing;
+    p.hip[1] -= strain * (0.028 + 0.016 * w.effort);
+    p.head[0] += strain * 0.1; p.head[1] -= strain * 0.06; p.head[2] = shake * 5 - strain * 0.03 * swing;
     const flex = span(t, 4.25, 4.55) * (1 - span(t, 4.85, 5.08));
     blend(p, BAR_OFF, span(t, 4.85, 5.08));
     if (t < 4.95) blend(p, BAR_FLEX, flex); else blend(p, BAR_FLEX, flex * (1 - span(t, 4.85, 5.08)));
     if (flex > 0) { p.rh[1] += Math.sin(t * 40) * 0.004 * flex; }
-    return { p, angle, strain, flex };
+    return { p, angle: w.angle, roll, w, strain, flex };
   }
 
   function leftOnBar(rod, t, info) {
     return (l, frame) => {
-      const { angle, strain } = info;
+      const { angle, strain, w, roll } = info;
       const slide = t > 5.1 ? smooth((t - 5.1) / (REBAR_RELEASE - 5.1)) * 0.36 : 0;
-      const speed = (wrapAngle((t + 0.02 - 1.15) / 3.1) - wrapAngle((t - 0.02 - 1.15) / 3.1)) / 0.04;
-      const test = span(t, 0.6, 0.95) * (1 - span(t, 1.15, 1.35));
-      const bow = test * (0.3 + Math.sin(t * 43) * 0.015) + clamp(-speed * 0.022, -0.3, 0.3) + strain * 0.08 * Math.sin(t * 31) * 0.2;
+      const speed = (wind(t + 0.02).angle - wind(t - 0.02).angle) / 0.04;
+      const test = span(t, 0.45, 0.75) * (1 - span(t, 0.92, 1.12));
+      const spring = w.since > 0 ? Math.sin(w.since * 44) * Math.exp(-w.since * 11) * 0.1 : 0;
+      const bow = test * (0.3 + Math.sin(t * 43) * 0.015) + clamp(-speed * 0.02, -0.26, 0.26) + spring + strain * 0.016 * Math.sin(t * 31);
       const visible = t < REBAR_RELEASE;
       rod.mesh.visible = visible;
       const { used } = bendRod(rod, frame, angle, bow, slide);
 
-      const near = ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
-      const onBar = t < 4.3 ? 1 - span(t, 4.15, 4.35) : 0;
+      const onBar = 1 - span(t, 4.24, 4.44);
       if (onBar > 0) {
-        let grip = near, hold = 1;
-        if (Math.abs(near) > NEAR) {
-          const far = ((angle % TAU) + TAU) % TAU;
-          const k = clamp((far - NEAR) / (TAU - 2 * NEAR));
-          grip = lerp(NEAR, -NEAR, smooth(k));
-          hold = 0;
-        }
-        const free = Math.max(0.12, ROD_LEN - ROD_STUB - used);
-        const d = Math.min(free - 0.05, lerp(0.36, 0.19, Math.abs(Math.sin(grip))));
-        const anchor = rodPointAt(rod, used, 0, V());
-        const dirNow = V().copy(frame.side).multiplyScalar(Math.cos(grip)).addScaledVector(frame.palm, -Math.sin(grip));
-        const point = hold ? rodPointAt(rod, used, d, V()) : anchor.addScaledVector(dirNow, d);
-        const f = V(-0.12, 0.05, 1).normalize();
-        const n = V().copy(frame.palm).multiplyScalar(-Math.cos(grip)).addScaledVector(frame.side, -Math.abs(Math.sin(grip)));
-        const lifted = span(t, 0.6, 1.0);
-        n.lerp(frame.palm, 1 - lifted).normalize();
-        point.addScaledVector(f, -0.085).addScaledVector(n, -0.03);
+        const palm = V().copy(frame.palm).multiplyScalar(Math.cos(roll)).addScaledVector(frame.side, -Math.sin(roll));
+        const side = V().copy(frame.side).multiplyScalar(Math.cos(roll)).addScaledVector(frame.palm, Math.sin(roll));
+        const h = w.hand, c = Math.cos(h), sn = Math.sin(h);
+        const low = ((h % TAU) + TAU + 50 * DEG) % TAU / (270 * DEG);
+        const far = smooth(clamp(low));
+        const open = w.hold ? 0 : Math.sin(Math.PI * w.raw);
+        const d = Math.min(ROD_LEN - ROD_STUB - used - 0.05, lerp(0.27, 0.1, far) + lerp(0.08, 0, span(t, 0.4, 0.95)) - open * 0.04);
+        const x = coilX(angle), radius = coilR(angle, x);
+        const point = V();
+        if (w.hold) rodPointAt(rod, used, d, point);
+        else point.copy(frame.wrist).addScaledVector(frame.axis, x)
+          .addScaledVector(palm, c * radius).addScaledVector(side, sn * radius)
+          .addScaledVector(side, c * d).addScaledVector(palm, -sn * d);
+        const push = V().copy(side).multiplyScalar(-sn).addScaledVector(palm, -c);
+        const f = frame.axis.clone().negate().multiplyScalar(0.9).addScaledVector(side, -0.9).normalize();
+        push.addScaledVector(f, -push.dot(f)).normalize();
+        point.addScaledVector(f, -0.085).addScaledVector(push, -0.03 - open * 0.02);
         l.target.lerp(point, onBar);
         l.f.lerp(f, onBar);
-        l.n.lerp(n, onBar);
-        l.pole.lerp(V(0.9, -0.5, -0.2), onBar);
-        l.curl = lerp(l.curl, hold ? 1.25 : 0.7, onBar);
+        l.n.lerp(push, onBar);
+        l.pole.lerp(V(lerp(0.95, 0.6, far), lerp(-0.29, 0.5, far), lerp(0.59, 0.6, far)), onBar);
+        l.curl = lerp(l.curl, lerp(1.3, 0.5, open), onBar);
       }
       const grab = span(t, 4.9, 5.08) * (1 - span(t, REBAR_RELEASE, REBAR_RELEASE + 0.2));
       if (grab > 0) {
@@ -769,7 +790,8 @@ window.ElminRig = (() => {
         p.hip = p.hip.map(v => v * 0.25);
         p.hipR = [0, 0, 0];
         p.chest = p.chest.map(v => v * 0.35);
-        r.body.position.set(0, (-1.5 - drop + lift * 0.08) * HEIGHT / 1.8517, -(0.1 + lift * 0.2) * HEIGHT / 1.8517);
+        const strip = span(t, 4.85, 5.08);
+        r.body.position.set(0, (-1.5 - drop + lift * lerp(-0.12, 0.08, strip)) * HEIGHT / 1.8517, -(0.1 + lift * lerp(0.15, 0.2, strip)) * HEIGHT / 1.8517);
       }
       r.solve(p, left);
     };

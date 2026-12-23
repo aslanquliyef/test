@@ -48,75 +48,68 @@
   };
 
   // --- "Abi, abi, abi!", Rebar Bending & Door Smash Real Audio Players ---
-  let customAbiAudio = null;
-  let customRebarAudio = null;
-  let customDoorHitAudio = null;
-  let customDoorBreakAudio = null;
-  (async () => {
-    for (const fname of ["abi.mp3", "abi.wav"]) {
+  const clips = {};
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+
+  function soundStart(buffer, level) {
+    const data = buffer.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+    let i = 0;
+    while (i < data.length && Math.abs(data[i]) < peak * level) i++;
+    return Math.max(0, i / buffer.sampleRate - 0.015);
+  }
+
+  async function loadClip(name, files, level) {
+    const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    for (const file of files) {
       try {
-        const res = await fetch(fname, { method: "HEAD" });
-        if (res.ok) {
-          customAbiAudio = new Audio(fname);
-          customAbiAudio.preload = "auto";
-          break;
-        }
+        const res = await fetch(file);
+        if (!res.ok) continue;
+        const bytes = await res.arrayBuffer();
+        const buffer = await new Promise((ok, fail) => {
+          const job = new Offline(1, 1, 44100).decodeAudioData(bytes, ok, fail);
+          if (job) job.catch(fail);
+        });
+        clips[name] = { buffer, offset: level ? soundStart(buffer, level) : 0 };
+        return;
       } catch (_) { }
     }
-    const clips = [
-      ["rebar.mp3", a => { customRebarAudio = a; }],
-      ["door_hit.mp3", a => { customDoorHitAudio = a; }],
-      ["door_break.mp3", a => { customDoorBreakAudio = a; }]
-    ];
-    for (const [fname, assign] of clips) {
-      try {
-        const res = await fetch(fname, { method: "HEAD" });
-        if (res.ok) {
-          const aud = new Audio(fname);
-          aud.preload = "auto";
-          assign(aud);
-        }
-      } catch (_) { }
-    }
-  })();
+  }
+  loadClip("abi", ["abi.mp3", "abi.wav"], 0.1);
+  loadClip("doorHit", ["door_hit.mp3"], 0.8);
+  loadClip("doorBreak", ["door_break.mp3"], 0.8);
+  loadClip("rebar", ["rebar.mp3"]);
+
+  function playClip(name, volume) {
+    const clip = clips[name];
+    if (!clip || !audioCtx) return false;
+    const now = audioCtx.currentTime;
+    const source = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    source.buffer = clip.buffer;
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.004);
+    source.connect(gain);
+    gain.connect(audioCtx.destination);
+    source.start(now, clip.offset);
+    return true;
+  }
 
   function playRebarAudio() {
-    if (customRebarAudio) {
-      const clone = customRebarAudio.cloneNode();
-      clone.volume = 0.95;
-      clone.play().catch(() => { });
-      return;
-    }
-    sfx.rebarBend();
+    if (!playClip("rebar", 0.95)) sfx.rebarBend();
   }
 
   function playDoorHitAudio() {
-    if (customDoorHitAudio) {
-      const clone = customDoorHitAudio.cloneNode();
-      clone.volume = 0.95;
-      clone.play().catch(() => { });
-      return;
-    }
-    sfx.hit();
+    if (!playClip("doorHit", 0.95)) sfx.hit();
   }
 
   function playDoorBreakAudio() {
-    if (customDoorBreakAudio) {
-      const clone = customDoorBreakAudio.cloneNode();
-      clone.volume = 1.0;
-      clone.play().catch(() => { });
-      return;
-    }
-    sfx.shatter();
+    if (!playClip("doorBreak", 1)) sfx.shatter();
   }
 
   function playAbiVoice() {
-    if (customAbiAudio) {
-      const clone = customAbiAudio.cloneNode();
-      clone.volume = 0.9;
-      clone.play().catch(() => { });
-      return;
-    }
+    if (playClip("abi", 0.9)) return;
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance("Abi, abi, abi!");
@@ -2007,7 +2000,7 @@
         camera.rotation.order = "XYZ";
         closeUp += ((player.rebarAnimTimer > 0.35 ? 1 : 0) - closeUp) * (1 - Math.exp(-dt * 3));
         if (player.rebarAnimTimer > 0 && !moving) {
-          const turn = Math.atan2(Math.sin(0.2 - player.root.rotation.y), Math.cos(0.2 - player.root.rotation.y));
+          const turn = Math.atan2(Math.sin(0.55 - player.root.rotation.y), Math.cos(0.55 - player.root.rotation.y));
           player.root.rotation.y += turn * (1 - Math.exp(-dt * 7));
         }
         const here = player.root.position;
