@@ -1268,10 +1268,15 @@
     document.getElementById("btn-cam").textContent = cameraMode === "1p" ? t.cam1p : t.cam3p;
     document.getElementById("btn-pause").textContent = t.pauseBtn;
 
-    document.getElementById("act-finger").textContent = t.btnFinger;
-    document.getElementById("act-fist").textContent = t.btnFist;
-    document.getElementById("act-rebar").textContent = t.btnRebar;
-    document.getElementById("act-pull").textContent = t.btnPull;
+    document.getElementById("lbl-pc-finger").textContent = t.btnFinger;
+    document.getElementById("lbl-pc-fist").textContent = t.btnFist;
+    document.getElementById("lbl-pc-rebar").textContent = t.btnRebar;
+    document.getElementById("lbl-pc-pull").textContent = t.btnPull;
+
+    document.getElementById("lbl-mob-finger").textContent = t.btnFinger.replace(/\s*\[.*\]/, "");
+    document.getElementById("lbl-mob-fist").textContent = t.btnFist.replace(/\s*\[.*\]/, "");
+    document.getElementById("lbl-mob-rebar").textContent = t.btnRebar.replace(/\s*\[.*\]/, "");
+    document.getElementById("lbl-mob-pull").textContent = t.btnPull.replace(/\s*\[.*\]/, "");
 
     const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
     document.getElementById("hud-hp-bar").style.width = hpPct + "%";
@@ -1726,7 +1731,7 @@
 
   const joyEl = document.getElementById("touch-joystick");
   const joyKnob = document.getElementById("joystick-knob");
-  const JOY_MAX = 36;
+  const JOY_MAX = 40;
 
   joyEl.addEventListener("touchstart", (e) => {
     e.preventDefault();
@@ -1815,10 +1820,15 @@
   document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
   document.getElementById("btn-fullscreen-menu").addEventListener("click", toggleFullscreen);
 
-  document.getElementById("act-finger").addEventListener("click", doFingerBurst);
-  document.getElementById("act-fist").addEventListener("click", doHeavyFist);
-  document.getElementById("act-rebar").addEventListener("click", doRebarWrap);
-  document.getElementById("act-pull").addEventListener("click", doPullAction);
+  function bindActionBtn(id, fn) {
+    const el = document.getElementById(id);
+    el.addEventListener("touchstart", (e) => { e.preventDefault(); fn(); }, { passive: false });
+    el.addEventListener("click", fn);
+  }
+  bindActionBtn("act-finger", doFingerBurst);
+  bindActionBtn("act-fist", doHeavyFist);
+  bindActionBtn("act-rebar", doRebarWrap);
+  bindActionBtn("act-pull", doPullAction);
   document.getElementById("btn-cam").addEventListener("click", toggleCameraMode);
   document.getElementById("btn-pause").addEventListener("click", togglePause);
 
