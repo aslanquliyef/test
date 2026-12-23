@@ -26,7 +26,6 @@
     osc.stop(audioCtx.currentTime + dur);
   }
   const sfx = {
-    finger: () => { playTone(520, 140, 0.12, "triangle", 0.3); },
     melonPoke: () => { playTone(260, 95, 0.14, "triangle", 0.32); playTone(540, 180, 0.09, "sine", 0.22); },
     melonPop: () => { playTone(320, 75, 0.24, "sawtooth", 0.38); playTone(760, 200, 0.16, "sine", 0.24); },
     fist: () => { playTone(140, 38, 0.28, "sawtooth", 0.4); },
@@ -97,7 +96,7 @@
   }
 
   function playRebarAudio() {
-    if (!playClip("rebar", 0.95)) sfx.rebarBend();
+    if (!playClip("rebar", 1.22)) sfx.rebarBend();
   }
 
   function playDoorHitAudio() {
@@ -1024,7 +1023,6 @@
     player.fingerCd = 0.28;
     player.attackTimer = 0.28;
     player.attackType = "finger";
-    sfx.finger();
     playAbiVoice();
     queueHit(0.1, resolveFinger);
   }
