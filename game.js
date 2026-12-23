@@ -216,84 +216,6 @@
     return tex;
   }
 
-  function makeWatermelonTexture() {
-    const c = document.createElement("canvas");
-    c.width = 256; c.height = 128;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#2b7a2b";
-    ctx.fillRect(0, 0, 256, 128);
-    ctx.fillStyle = "#144514";
-    for (let x = 0; x < 256; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.quadraticCurveTo(x + 8, 64, x, 128);
-      ctx.lineTo(x + 11, 128);
-      ctx.quadraticCurveTo(x + 19, 64, x + 11, 0);
-      ctx.fill();
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  function makeRustyRebarTexture() {
-    const c = document.createElement("canvas");
-    c.width = 256; c.height = 256;
-    const ctx = c.getContext("2d");
-
-    // Dark oxidized steel base
-    ctx.fillStyle = "#3c3531";
-    ctx.fillRect(0, 0, 256, 256);
-
-    // Rusty patches (orange-brown / dark rust)
-    let s = 42;
-    function rnd() { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }
-    for (let i = 0; i < 180; i++) {
-      const x = rnd() * 256;
-      const y = rnd() * 256;
-      const r = 4 + rnd() * 18;
-      ctx.fillStyle = rnd() < 0.55 ? "rgba(138, 60, 22, 0.55)" : "rgba(92, 42, 18, 0.65)";
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    }
-
-    // Diagonal construction rebar ribs
-    ctx.strokeStyle = "rgba(30, 22, 18, 0.7)";
-    ctx.lineWidth = 4;
-    for (let y = -64; y < 320; y += 16) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y + 48); ctx.stroke();
-    }
-    ctx.strokeStyle = "rgba(165, 84, 38, 0.45)";
-    ctx.lineWidth = 2;
-    for (let y = -62; y < 320; y += 16) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y + 48); ctx.stroke();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 1);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  function makeGridTexture(base, line) {
-    const c = document.createElement("canvas");
-    c.width = 256; c.height = 256;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 4;
-    for (let i = 0; i <= 256; i += 64) {
-      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(14, 14);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
   // --- Three.js Setup ---
   const canvas = document.getElementById("game-canvas");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -331,13 +253,8 @@
   // Shared Textures & Materials
   const elminHeadMaps = makeElminHeadMaps();
   const eyeTex = makeEyeTexture();
-  const melonTex = makeWatermelonTexture();
-  const rustyRebarTex = makeRustyRebarTexture();
-  const rustyRebarMat = new THREE.MeshStandardMaterial({
-    map: rustyRebarTex,
-    roughness: 0.78,
-    metalness: 0.52
-  });
+  AbiWorld.setup(renderer, scene, camera, hemiLight, dirLight);
+  const rustyRebarMat = AbiWorld.rebarMaterial();
 
   // --- Game State ---
   let gameState = "menu"; // menu | playing | paused | victory | gameover
@@ -362,61 +279,119 @@
   let missionProgress = {};
   let score = 0;
   let shakeTime = 0;
+  let pendingHits = [];
+  let closeUp = 0;
   let calloutTimer = null;
 
-  // --- Build Elmin Mehdiyev 3D Character (Matches Reference Photo: Bald, 145 KG Heavy-Set Build) ---
+  // --- Build Elmin Mehdiyev 3D Character (Sculpted 145 KG Body Matching Reference Photos) ---
   function buildElminModel() {
     const root = new THREE.Group();
 
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd59a77, roughness: 0.58 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.75 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.85 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: 0x0f0f12, roughness: 0.9 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd29370, roughness: 0.56 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.72, metalness: 0.05 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x16181e, roughness: 0.86 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 0.75 });
+    const soleMat = new THREE.MeshStandardMaterial({ color: 0x2b2d35, roughness: 0.9 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f3f5 });
 
-    // Legs (heavy-set dark track pants)
-    const legGeo = new THREE.CylinderGeometry(0.34, 0.27, 1.35, 14);
-    const leftLeg = new THREE.Mesh(legGeo, pantsMat);
-    leftLeg.position.set(-0.46, 0.75, 0);
-    leftLeg.castShadow = true;
-    const rightLeg = new THREE.Mesh(legGeo, pantsMat);
-    rightLeg.position.set(0.46, 0.75, 0);
-    rightLeg.castShadow = true;
+    // Sculpted Heavy-Set Track Pants Legs + Rounded Black Athletic Sneakers (matching 0°/90°/180°)
+    function makeLeg(sideX) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(sideX, 1.38, 0);
 
-    const bootGeo = new THREE.BoxGeometry(0.56, 0.3, 0.72);
-    const lBoot = new THREE.Mesh(bootGeo, bootMat);
-    lBoot.position.set(0, -0.62, 0.08);
-    leftLeg.add(lBoot);
-    const rBoot = new THREE.Mesh(bootGeo, bootMat);
-    rBoot.position.set(0, -0.62, 0.08);
-    rightLeg.add(rBoot);
+      // Thick strongman thigh tapering to ankle
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.29, 0.72, 16), pantsMat);
+      thigh.position.y = -0.34;
+      thigh.scale.set(1.05, 1, 1.08);
+      thigh.castShadow = true;
+      legPivot.add(thigh);
+
+      const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.21, 0.64, 16), pantsMat);
+      calf.position.y = -0.96;
+      calf.castShadow = true;
+      legPivot.add(calf);
+
+      // Rounded black athletic sneaker
+      const shoeGroup = new THREE.Group();
+      shoeGroup.position.set(0, -1.27, 0.08);
+      const shoeUpper = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), shoeMat);
+      shoeUpper.scale.set(0.95, 0.62, 1.55);
+      shoeUpper.castShadow = true;
+      const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.68), soleMat);
+      shoeSole.position.y = -0.09;
+      shoeGroup.add(shoeUpper, shoeSole);
+      legPivot.add(shoeGroup);
+
+      return legPivot;
+    }
+
+    const leftLeg = makeLeg(0.45);
+    const rightLeg = makeLeg(-0.45);
     root.add(leftLeg, rightLeg);
 
-    // Massive Heavy-Set Strongman Torso (matching photo's broad chest + solid midsection)
+    // Sculpted Heavy-Set Strongman Torso (matching 0°/45°/90°/180° barrel chest, round belly & broad upper back)
     const torso = new THREE.Group();
     torso.position.set(0, 2.25, 0);
 
-    const chest = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 0.98, 1.6, 18), shirtMat);
-    chest.scale.set(1.18, 1, 0.82);
+    const torsoGeo = new THREE.CylinderGeometry(0.98, 0.94, 1.68, 28, 16);
+    const tPos = torsoGeo.attributes.position;
+    for (let i = 0; i < tPos.count; i++) {
+      let x = tPos.getX(i);
+      let y = tPos.getY(i); // -0.84 .. +0.84
+      let z = tPos.getZ(i);
+
+      // Normalized vertical height: 0 = bottom hip, 1 = top shoulders
+      const h = (y + 0.84) / 1.68;
+
+      // Broad shoulders at top, thick round midsection, slight taper at hip waistband
+      const widthCurve = 0.96 + Math.sin(h * Math.PI) * 0.2 + (h > 0.7 ? (h - 0.7) * 0.35 : 0);
+      x *= widthCurve;
+
+      // Front-to-back depth: strong barrel chest + round strongman belly in front (+Z), broad upper back (-Z)
+      z *= 0.82;
+      if (z > 0) {
+        const bellyBump = Math.exp(-Math.pow((h - 0.38) / 0.32, 2)) * 0.26;
+        const chestBump = Math.exp(-Math.pow((h - 0.76) / 0.2, 2)) * 0.14;
+        z += (bellyBump + chestBump) * (z / 0.82);
+      } else {
+        // Broad upper back arch (seen in 90° & 180° views)
+        const backArch = Math.exp(-Math.pow((h - 0.72) / 0.28, 2)) * 0.16;
+        z -= backArch * (-z / 0.82);
+      }
+
+      tPos.setXYZ(i, x, y, z);
+    }
+    torsoGeo.computeVertexNormals();
+    const chest = new THREE.Mesh(torsoGeo, shirtMat);
     chest.castShadow = true;
     torso.add(chest);
 
-    // Heavy Trapezius slope
-    const traps = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.86, 0.4, 16), shirtMat);
-    traps.scale.set(1.22, 1, 0.8);
-    traps.position.set(0, 0.85, 0);
+    // Massive Trapezius Slope (wide, high traps connecting seamlessly into neck & head)
+    const trapsGeo = new THREE.CylinderGeometry(0.46, 0.96, 0.44, 20);
+    trapsGeo.scale(1.22, 1, 0.85);
+    const traps = new THREE.Mesh(trapsGeo, shirtMat);
+    traps.position.set(0, 0.88, -0.02);
     traps.castShadow = true;
     torso.add(traps);
 
-    // Small white athletic emblem on left chest (matching photo)
-    const chestLogo = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.04), whiteMat);
-    chestLogo.position.set(0.44, 0.36, 0.82);
-    chestLogo.rotation.z = 0.22;
+    // White athletic swoosh-style emblem on left chest (+X) matching photo
+    const chestLogo = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.065, 0.04), whiteMat);
+    chestLogo.position.set(0.46, 0.38, 0.88);
+    chestLogo.rotation.z = 0.24;
     torso.add(chestLogo);
 
-    // Thick Strongman Neck (matching 90° & 180° turnaround: short, thick, forward-set)
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.46, 0.3, 16), skinMat);
-    neck.position.set(0, 0.94, 0.06);
+    // Horizontal upper-back t-shirt seam (seen in 180° back view)
+    const backSeam = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.025, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.9 })
+    );
+    backSeam.position.set(0, 0.56, -0.82);
+    torso.add(backSeam);
+
+    // Thick, Short Strongman Neck (forward-set into traps like 90° side profile)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.32, 18), skinMat);
+    neck.scale.set(1.04, 1, 1.08);
+    neck.position.set(0, 0.98, 0.07);
     torso.add(neck);
 
     // Sculpted 3D Head with Planar Front-Projection UVs (zero sphere stretching!)
@@ -505,23 +480,32 @@
 
     torso.add(headGroup);
 
-    // Massive Thick Arms & Forearms with Visible 5-Finger Hands
+    // Massive Thick Strongman Arms & Forearms (matching 0°/90° photos)
     function makeArm(side) {
       const armPivot = new THREE.Group();
-      armPivot.position.set(side * 1.28, 0.58, 0);
+      armPivot.position.set(side * 1.32, 0.56, 0);
 
-      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), shirtMat);
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.41, 16, 14), shirtMat);
+      shoulder.scale.set(1.05, 1.0, 1.08);
       shoulder.position.set(0, -0.06, 0);
       shoulder.castShadow = true;
       armPivot.add(shoulder);
 
-      const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.56, 14), skinMat);
-      bicep.position.set(0, -0.45, 0);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.33, 0.28, 16), shirtMat);
+      sleeve.position.set(0, -0.22, 0);
+      armPivot.add(sleeve);
+
+      const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.29, 0.5, 16), skinMat);
+      bicep.position.set(0, -0.5, 0);
       bicep.castShadow = true;
       armPivot.add(bicep);
 
-      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.2, 0.58, 14), skinMat);
-      forearm.position.set(0, -0.94, 0.05);
+      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), skinMat);
+      elbow.position.set(0, -0.74, 0.02);
+      armPivot.add(elbow);
+
+      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.22, 0.54, 16), skinMat);
+      forearm.position.set(0, -0.98, 0.06);
       forearm.castShadow = true;
       armPivot.add(forearm);
 
@@ -797,308 +781,80 @@
 
   // --- Interactive Objects ---
   function spawnWatermelon(pos) {
-    const g = new THREE.Group();
-    // Wooden crate underneath
-    const crate = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.9, 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x8d5b2d, roughness: 0.9 })
-    );
-    crate.position.y = 0.45;
-    crate.castShadow = true;
-    crate.receiveShadow = true;
-
-    const melonGroup = new THREE.Group();
-    melonGroup.position.y = 1.42;
-
-    const melon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.52, 22, 16),
-      new THREE.MeshStandardMaterial({ map: melonTex, roughness: 0.35 })
-    );
-    melon.scale.set(1.0, 1.18, 1.0);
-    melon.castShadow = true;
-    melonGroup.add(melon);
-
-    g.add(crate, melonGroup);
-    g.position.copy(pos);
-    worldGroup.add(g);
-    melons.push({
-      group: g,
-      melonGroup,
-      melon,
-      pos: pos.clone(),
-      hits: 0,
-      maxHits: 3,
-      wobble: 0,
-      broken: false
-    });
+    const m = AbiWorld.melon();
+    m.group.position.copy(pos);
+    m.group.rotation.y = pos.x * 0.7 + pos.z;
+    worldGroup.add(m.group);
+    AbiWorld.solid(pos.x, pos.z, 0.65, 0.65);
+    melons.push({ ...m, pos: pos.clone(), hits: 0, maxHits: 3, wobble: 0, broken: false });
   }
 
   function addWatermelonHole(m, strikerPos, hitIndex) {
-    // Compute direction from melon center toward Elmin, plus slight offset per hit so all 3 holes are distinct
     const dir = strikerPos.clone().sub(m.pos);
     dir.y = 0;
     if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
-    dir.normalize();
-
-    const angleOffset = (hitIndex - 1) * 0.48;
-    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), angleOffset);
-
-    const holeGroup = new THREE.Group();
-
-    // Deep glossy dark-crimson flesh cavity embedded into the melon
-    const deepFlesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.055, 0.18, 12),
-      new THREE.MeshStandardMaterial({ color: 0x59020a, roughness: 0.15, metalness: 0.05 })
-    );
-    deepFlesh.rotation.x = Math.PI / 2;
-    deepFlesh.position.z = -0.05;
-    holeGroup.add(deepFlesh);
-
-    // Wet bright-red inner pulp & 3 tiny black watermelon seeds
-    const pulp = new THREE.Mesh(
-      new THREE.SphereGeometry(0.085, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0xc9182b, roughness: 0.18 })
-    );
-    pulp.scale.set(1.1, 1.1, 0.45);
-    pulp.position.z = -0.02;
-    holeGroup.add(pulp);
-
-    const seedMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3 });
-    for (let s = 0; s < 3; s++) {
-      const seed = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), seedMat);
-      seed.scale.set(0.7, 1.3, 0.5);
-      seed.position.set((s - 1) * 0.035, (s % 2 === 0 ? 0.025 : -0.025), 0.015);
-      holeGroup.add(seed);
-    }
-
-    // Jagged torn rind & pale-green inner-rind chunks around the rim
-    const innerRindMat = new THREE.MeshStandardMaterial({ color: 0xd8f3dc, roughness: 0.65 });
-    const outerRindMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.55 });
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + hitIndex * 0.5;
-      const chunk = new THREE.Mesh(
-        new THREE.BoxGeometry(0.065, 0.04, 0.05),
-        i % 2 === 0 ? innerRindMat : outerRindMat
-      );
-      chunk.position.set(Math.cos(ang) * 0.115, Math.sin(ang) * 0.115, 0.01);
-      chunk.rotation.z = ang;
-      chunk.rotation.x = 0.35;
-      holeGroup.add(chunk);
-    }
-
-    // Thin dark crack lines radiating out on the green skin
-    const crackMat = new THREE.MeshBasicMaterial({ color: 0x0d2b0d });
-    for (let c = 0; c < 3; c++) {
-      const ang = c * 2.1 + hitIndex;
-      const crack = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.18, 0.02), crackMat);
-      crack.position.set(Math.cos(ang) * 0.15, Math.sin(ang) * 0.15, 0.005);
-      crack.rotation.z = ang + Math.PI / 2;
-      holeGroup.add(crack);
-    }
-
-    // Dripping red juice streak running down below the hole
-    const dripMat = new THREE.MeshStandardMaterial({ color: 0xd90429, roughness: 0.15 });
-    const drip = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.16, 0.02), dripMat);
-    drip.position.set(0.01, -0.16, 0.005);
-    holeGroup.add(drip);
-
-    // Place embedded into the ellipsoid surface of the watermelon
-    const heightOffsets = [0.14, -0.12, 0.02];
-    const yOff = heightOffsets[hitIndex % 3];
-    holeGroup.position.set(dir.x * 0.47, yOff, dir.z * 0.47);
-    holeGroup.lookAt(dir.x * 2, yOff, dir.z * 2);
-    m.melonGroup.add(holeGroup);
+    dir.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), (hitIndex - 1) * 0.5 - m.group.rotation.y);
+    m.melonGroup.add(AbiWorld.melonHole(hitIndex, dir, [0.12, -0.1, 0.02][hitIndex % 3]));
   }
 
-  function spawnDoor(pos, rotY = 0) {
-    const g = new THREE.Group();
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a4e69, metalness: 0.4, roughness: 0.6 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7f4f24, roughness: 0.85 });
-
-    const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.6, 0.5), frameMat);
-    leftPost.position.set(-1.6, 1.8, 0);
-    const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.6, 0.5), frameMat);
-    rightPost.position.set(1.6, 1.8, 0);
-    const topPost = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.4, 0.5), frameMat);
-    topPost.position.set(0, 3.6, 0);
-
-    const panelGroup = new THREE.Group();
-    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.4, 0.28), woodMat);
-    doorPanel.position.set(0, 1.7, 0);
-    doorPanel.castShadow = true;
-
-    const lock = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.45, 0.38),
-      new THREE.MeshStandardMaterial({ color: 0xffc43d, metalness: 0.7, roughness: 0.3 })
-    );
-    lock.position.set(0.8, 1.6, 0);
-    doorPanel.add(lock);
-    panelGroup.add(doorPanel);
-
-    g.add(leftPost, rightPost, topPost, panelGroup);
-    g.position.copy(pos);
-    g.rotation.y = rotY;
-    worldGroup.add(g);
-    doors.push({
-      group: g,
-      panelGroup,
-      panel: doorPanel,
-      pos: pos.clone(),
-      hits: 0,
-      maxHits: 3,
-      wobble: 0,
-      broken: false
-    });
+  function spawnDoor(pos) {
+    const built = AbiWorld.door();
+    built.group.position.copy(pos);
+    worldGroup.add(built.group);
+    const d = { ...built, pos: pos.clone(), hits: 0, maxHits: 3, wobble: 0, broken: false };
+    AbiWorld.solid(pos.x, pos.z, 1.8, 0.35, () => !d.broken);
+    [-2.35, 2.35].forEach(x => AbiWorld.solid(pos.x + x, pos.z, 0.6, 0.6));
+    doors.push(d);
   }
 
   function addDoorCrackHole(d, hitIndex) {
-    // Cracked hole in the center of the door (visible from both front & back)
-    const crackGroup = new THREE.Group();
-    const holeMat = new THREE.MeshBasicMaterial({ color: 0x160c06 });
-    const splinterMat = new THREE.MeshStandardMaterial({ color: 0xa47148, roughness: 0.9 });
-
-    const holeW = 0.42 + hitIndex * 0.16;
-    const holeH = 0.48 + hitIndex * 0.18;
-    const holeCore = new THREE.Mesh(new THREE.BoxGeometry(holeW, holeH, 0.33), holeMat);
-    crackGroup.add(holeCore);
-
-    // Radiating crack lines around the hole
-    for (let i = 0; i < 6; i++) {
-      const crack = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.65 + hitIndex * 0.22, 0.31), holeMat);
-      crack.rotation.z = (i * Math.PI) / 3 + hitIndex * 0.35;
-      crackGroup.add(crack);
-    }
-
-    // Splintered wood shards sticking out of the edges
-    for (let i = 0; i < 4; i++) {
-      const shard = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 0.36), splinterMat);
-      const ang = (i * Math.PI) / 2 + 0.4;
-      shard.position.set(Math.cos(ang) * (holeW * 0.55), Math.sin(ang) * (holeH * 0.55), 0);
-      shard.rotation.z = ang;
-      crackGroup.add(shard);
-    }
-
-    const offsetX = hitIndex === 0 ? -0.18 : 0.22;
-    const offsetY = hitIndex === 0 ? 1.75 : 1.48;
-    crackGroup.position.set(offsetX, offsetY, 0);
-    d.panelGroup.add(crackGroup);
+    d.panelGroup.add(AbiWorld.doorHole(hitIndex));
   }
 
   function spawnConcrete(pos) {
-    const g = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({ color: 0x7c828d, roughness: 0.95 });
-    for (let i = 0; i < 3; i++) {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.45, 1.0), mat);
-      slab.position.y = 0.25 + i * 0.48;
-      slab.rotation.y = (i % 2 === 0 ? 0.04 : -0.04);
-      slab.castShadow = true;
-      slab.receiveShadow = true;
-      g.add(slab);
-    }
-    g.position.copy(pos);
-    worldGroup.add(g);
-    concretes.push({ group: g, pos: pos.clone(), hits: 0, maxHits: 2, wobble: 0, broken: false });
+    const c = { group: AbiWorld.concrete(), pos: pos.clone(), hits: 0, maxHits: 2, wobble: 0, broken: false };
+    c.group.position.copy(pos);
+    worldGroup.add(c.group);
+    AbiWorld.solid(pos.x, pos.z, 0.95, 0.6, () => !c.broken);
+    concretes.push(c);
   }
 
   function addConcreteCracks(c) {
-    const crackMat = new THREE.MeshBasicMaterial({ color: 0x1e2024 });
-    for (let i = 0; i < 3; i++) {
-      const crack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, 1.06), crackMat);
-      crack.position.set((i - 1) * 0.22, 0.25 + i * 0.48, 0);
-      crack.rotation.z = (i % 2 === 0 ? 0.35 : -0.4);
-      c.group.add(crack);
-    }
-    const centerHole = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 1.08), crackMat);
-    centerHole.position.set(0, 1.22, 0);
-    c.group.add(centerHole);
+    AbiWorld.concreteCracks(c.group);
   }
 
   function spawnRebarPickup(pos) {
-    const g = new THREE.Group();
-    for (let i = 0; i < 3; i++) {
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.65, 8), rustyRebarMat);
-      rod.rotation.z = Math.PI / 2;
-      rod.position.set(0, 0.7 + i * 0.14, (i - 1) * 0.12);
-      rod.castShadow = true;
-      g.add(rod);
-    }
-    // Subtle ground indicator ring so rusty rebar is easy to spot
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 0.9, 24),
-      new THREE.MeshBasicMaterial({ color: 0xffc43d, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.06;
-    g.add(ring);
-
+    const g = AbiWorld.pickup();
     g.position.copy(pos);
+    g.rotation.y = pos.x * 0.4;
     worldGroup.add(g);
     rebarPickups.push({ group: g, pos: pos.clone(), collected: false });
   }
 
   function spawnHeavyTruck(pos) {
-    const g = new THREE.Group();
-    const cabMat = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.5 });
-    const trailerMat = new THREE.MeshStandardMaterial({ color: 0xe5e5e5, roughness: 0.65 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+    const t = AbiWorld.truck();
+    t.group.position.copy(pos);
+    worldGroup.add(t.group);
 
-    const trailer = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.1, 2.8), trailerMat);
-    trailer.position.set(-1.4, 2.0, 0);
-    trailer.castShadow = true;
-
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.7), cabMat);
-    cab.position.set(2.7, 1.65, 0);
-    cab.castShadow = true;
-
-    const windshield = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 1.0, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x48cae4, roughness: 0.2, metalness: 0.5 })
-    );
-    windshield.position.set(3.9, 2.05, 0);
-
-    const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.45, 16);
-    wheelGeo.rotateX(Math.PI / 2);
-    [[-3.2, 1.3], [-3.2, -1.3], [-0.4, 1.3], [-0.4, -1.3], [2.8, 1.3], [2.8, -1.3]].forEach(([wx, wz]) => {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
-      w.position.set(wx, 0.55, wz);
-      g.add(w);
-    });
-
-    g.add(trailer, cab, windshield);
-    g.position.copy(pos);
-    worldGroup.add(g);
-
-    // Tow Rope visual
-    const ropeGeo = new THREE.CylinderGeometry(0.06, 0.06, 1, 8);
+    const ropeGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 8);
     ropeGeo.rotateX(Math.PI / 2);
-    towRope = new THREE.Mesh(ropeGeo, new THREE.MeshStandardMaterial({ color: 0xffc43d }));
+    towRope = new THREE.Mesh(ropeGeo, AbiWorld.ropeMaterial());
+    towRope.castShadow = true;
     towRope.visible = false;
     worldGroup.add(towRope);
 
-    return { group: g, startX: pos.x, progress: 0, pulled: false };
+    return { ...t, startX: pos.x, progress: 0, pulled: false, solid: AbiWorld.solid(pos.x + 0.2, pos.z, 6, 1.95) };
   }
 
   function spawnDroppedBentRebar(pos, fwd) {
-    const g = new THREE.Group();
-    for (let i = 0; i < 4; i++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.05, 8, 18), rustyRebarMat);
-      ring.rotation.x = Math.PI / 2 + 0.12;
-      ring.position.y = i * 0.11;
-      ring.castShadow = true;
-      g.add(ring);
-    }
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.55, 8), rustyRebarMat);
-    tail.rotation.z = Math.PI / 2;
-    tail.position.set(0.38, 0.2, 0);
-    tail.castShadow = true;
-    g.add(tail);
-
-    const startPos = pos.clone().add(new THREE.Vector3(0, 2.0, 0)).addScaledVector(fwd, 0.9);
-    g.position.copy(startPos);
+    const g = ElminRig.bentRebar(rustyRebarMat);
+    const hand = ElminRig.handPoint(new THREE.Vector3());
+    g.position.copy(hand || pos.clone().add(new THREE.Vector3(0, 2.0, 0))).addScaledVector(fwd, 0.35);
+    g.rotation.set(Math.PI / 2, 0, -player.root.rotation.y);
     worldGroup.add(g);
     droppedRebars.push({
       mesh: g,
-      vel: new THREE.Vector3(fwd.x * 2.2, 1.5, fwd.z * 2.2),
+      vel: new THREE.Vector3(fwd.x * 2.6, 1.2, fwd.z * 2.6),
       rotVel: (Math.random() - 0.5) * 6,
       landed: false
     });
@@ -1106,34 +862,11 @@
 
   // --- Particle & Shockwave FX ---
   function spawnBurst(pos, color, count = 16, speed = 7) {
-    const geo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.copy(pos);
-      m.position.y += 0.5;
-      worldGroup.add(m);
-      particles.push({
-        mesh: m,
-        vel: new THREE.Vector3(
-          (Math.random() - 0.5) * speed * 2,
-          Math.random() * speed + 2,
-          (Math.random() - 0.5) * speed * 2
-        ),
-        life: 0.7 + Math.random() * 0.4
-      });
-    }
+    AbiWorld.burst(pos, color, count, speed);
   }
 
   function spawnShockwave(pos, color = 0xffc43d) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.3, 0.65, 24),
-      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(pos.x, 0.12, pos.z);
-    worldGroup.add(ring);
-    shockwaves.push({ mesh: ring, life: 0.35, maxLife: 0.35 });
+    AbiWorld.dust(pos, color !== 0xd90429);
   }
 
   // --- Callout & HUD ---
@@ -1219,40 +952,17 @@
     truckObj = null;
     towRope = null;
 
-    // Sky & Ground per mission
-    const groundColors = [
-      ["#5b4f41", "#463c30", 0x8ecae6], // Bazaar
-      ["#4a4e54", "#35383d", 0xb8c4cc], // Construction
-      ["#2b303a", "#1f232b", 0xf4a261]  // Freight Sunset
-    ];
-    const [gBase, gLine, skyCol] = groundColors[idx];
-    scene.background = new THREE.Color(skyCol);
-    scene.fog = new THREE.Fog(skyCol, 28, 72);
-
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(70, 70),
-      new THREE.MeshStandardMaterial({ map: makeGridTexture(gBase, gLine), roughness: 0.9 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    worldGroup.add(ground);
-
-    // Arena Boundary Walls (subtle low curbs)
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b2d42, roughness: 0.85 });
-    [
-      [0, -24, 52, 1.5], [0, 24, 52, 1.5], [-26, 0, 1.5, 48], [26, 0, 1.5, 48]
-    ].forEach(([x, z, w, d]) => {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.4, d), wallMat);
-      wall.position.set(x, 0.7, z);
-      wall.receiveShadow = true;
-      worldGroup.add(wall);
-    });
+    pendingHits = [];
+    closeUp = 0;
+    AbiWorld.mission(idx, worldGroup);
 
     // Spawn Player (Elmin Mehdiyev)
     const model = buildElminModel();
     model.root.position.set(0, 0, 14);
     model.root.rotation.y = Math.PI;
     worldGroup.add(model.root);
+    window.ElminRig?.attach(model, fpRig);
+    AbiWorld.warmUp(idx, camera);
     fpYaw = Math.PI;
     fpPitch = -0.1;
     player = {
@@ -1272,13 +982,6 @@
 
     if (idx === 0) {
       // MISSION 1: Bazaar & Neighborhood
-      // Decorative Market Stalls
-      [-12, 12].forEach(x => {
-        const stall = new THREE.Mesh(new THREE.BoxGeometry(4, 2.6, 2.5), new THREE.MeshStandardMaterial({ color: 0xe76f51 }));
-        stall.position.set(x, 1.3, -14);
-        stall.castShadow = true;
-        worldGroup.add(stall);
-      });
       [[-6, 6], [6, 6], [-9, -2], [9, -2], [0, -10]].forEach(([x, z]) => spawnWatermelon(new THREE.Vector3(x, 0, z)));
       spawnDoor(new THREE.Vector3(-4, 0, 0));
       spawnDoor(new THREE.Vector3(4, 0, -6));
@@ -1291,27 +994,12 @@
       [[-10, 8], [10, 2], [0, -6]].forEach(([x, z]) => spawnRebarPickup(new THREE.Vector3(x, 0, z)));
       [[-5, 3], [5, 3], [-5, -5], [5, -5]].forEach(([x, z]) => spawnConcrete(new THREE.Vector3(x, 0, z)));
       // Decorative crane pillars
-      [[-16, -12], [16, -12]].forEach(([x, z]) => {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 8, 2.2), new THREE.MeshStandardMaterial({ color: 0xfca311 }));
-        pillar.position.set(x, 4, z);
-        pillar.castShadow = true;
-        worldGroup.add(pillar);
-      });
       missionProgress = {
         rebarsUsed: 0,
         concretes: 0, concretesTotal: 4
       };
     } else {
       // MISSION 3: Freight Terminal (Smash Barriers + Pull Heavy Truck)
-      [[-15, -6], [15, -6], [-15, 6], [15, 6]].forEach(([x, z]) => {
-        const cont = new THREE.Mesh(
-          new THREE.BoxGeometry(3.2, 3.0, 6.4),
-          new THREE.MeshStandardMaterial({ color: x < 0 ? 0x1d3557 : 0x2a9d8f, roughness: 0.7 })
-        );
-        cont.position.set(x, 1.5, z);
-        cont.castShadow = true;
-        worldGroup.add(cont);
-      });
       spawnRebarPickup(new THREE.Vector3(-7, 0, 8));
       spawnRebarPickup(new THREE.Vector3(7, 0, 8));
       spawnConcrete(new THREE.Vector3(-4, 0, 4));
@@ -1337,11 +1025,18 @@
     if (gameState !== "playing" || player.fingerCd > 0) return;
     ensureAudio();
     player.fingerCd = 0.28;
-    player.attackTimer = 0.26;
+    player.attackTimer = 0.28;
     player.attackType = "finger";
     sfx.finger();
     playAbiVoice();
+    queueHit(0.1, resolveFinger);
+  }
 
+  function queueHit(t, run) {
+    pendingHits.push({ t, run });
+  }
+
+  function resolveFinger() {
     const pPos = player.root.position;
     const fwd = getForwardVec();
     const hitCenter = pPos.clone().addScaledVector(fwd, 2.0);
@@ -1353,7 +1048,7 @@
         m.hits++;
         m.wobble = 0.45;
         addWatermelonHole(m, pPos, m.hits - 1);
-        const burstOrigin = m.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
+        const burstOrigin = m.pos.clone().add(new THREE.Vector3(0, 1.42, 0));
 
         if (m.hits < m.maxHits) {
           score += 50;
@@ -1388,16 +1083,20 @@
     if (gameState !== "playing" || player.fistCd > 0) return;
     ensureAudio();
     player.fistCd = 0.65;
-    player.attackTimer = 0.48;
-    player.attackType = "fist";
+    player.attackTimer = 0.58;
+    const reach = player.root.position.clone().addScaledVector(getForwardVec(), 2.3);
+    const slam = concretes.some(c => !c.broken && c.pos.distanceTo(reach) < 3.0);
+    player.attackType = slam ? "groundFist" : "fist";
+    queueHit(slam ? 0.27 : 0.21, resolveFist);
+  }
 
+  function resolveFist() {
     const pPos = player.root.position;
     const fwd = getForwardVec();
     const hitCenter = pPos.clone().addScaledVector(fwd, 2.3);
     const dmg = player.rebarTimer > 0 ? 68 : 35;
 
     let hitSomething = false;
-    let hitConcrete = false;
 
     // Smash Doors (3 punches: first 2 create cracked holes in center, 3rd shatters!)
     doors.forEach(d => {
@@ -1405,7 +1104,7 @@
         hitSomething = true;
         d.hits++;
         d.wobble = 0.35;
-        const woodCenter = d.pos.clone().add(new THREE.Vector3(0, 1.6, 0));
+        const woodCenter = d.pos.clone().add(new THREE.Vector3(0, 2.6, 0));
 
         if (d.hits < d.maxHits) {
           addDoorCrackHole(d, d.hits - 1);
@@ -1416,6 +1115,7 @@
         } else {
           d.broken = true;
           d.panelGroup.visible = false;
+          d.stubs.visible = true;
           missionProgress.doors++;
           score += 300;
           shakeTime = 0.25;
@@ -1431,7 +1131,6 @@
     concretes.forEach(c => {
       if (!c.broken && c.pos.distanceTo(hitCenter) < 3.0) {
         hitSomething = true;
-        hitConcrete = true;
         c.hits++;
         c.wobble = 0.28;
         const blockCenter = c.pos.clone().add(new THREE.Vector3(0, 0.7, 0));
@@ -1456,9 +1155,6 @@
       }
     });
 
-    if (hitConcrete) {
-      player.attackType = "groundFist";
-    }
     if (hitSomething) {
       spawnShockwave(hitCenter, player.rebarTimer > 0 ? 0xffc43d : 0xd90429);
     } else {
@@ -1498,21 +1194,16 @@
   }
 
   function doPullAction() {
-    if (gameState !== "playing" || !truckObj || truckObj.pulled) return;
-    const dist = player.root.position.distanceTo(truckObj.group.position);
-    if (dist < 7.5) {
+    if (gameState !== "playing" || !truckObj || truckObj.progress >= 100) return;
+    if (player.rebarAnimTimer > 0 || player.pullTimer > 0.15) return;
+    if (player.root.position.distanceTo(truckObj.group.position) < 7.5) {
       ensureAudio();
+      const hook = truckObj.group.position.clone().add(truckObj.hook);
+      if (cameraMode === "3p") player.root.rotation.y = Math.atan2(hook.x - player.root.position.x, hook.z - player.root.position.z);
+      player.pullTimer = 0.6;
       truckObj.progress = Math.min(100, truckObj.progress + 12);
-      truckObj.group.position.x = truckObj.startX - (truckObj.progress / 100) * 10;
       sfx.pull();
       shakeTime = 0.08;
-      if (truckObj.progress >= 100) {
-        truckObj.pulled = true;
-        if (towRope) towRope.visible = false;
-        score += 500;
-        sfx.victory();
-        showCallout(I18N[currentLang].calloutTruck);
-      }
       updateHUD();
     }
   }
@@ -1888,6 +1579,14 @@
         }
       }
 
+      pendingHits = pendingHits.filter(h => {
+        h.t -= dt;
+        if (h.t > 0) return true;
+        h.run();
+        return false;
+      });
+      player.pullTimer = Math.max(0, (player.pullTimer || 0) - dt);
+
       // Movement (3rd-Person vs 1st-Person, Keyboard + Virtual Joystick)
       let mx = 0, mz = 0;
       let moving = false;
@@ -1935,6 +1634,7 @@
         if (cameraMode === "3p") {
           player.root.rotation.y = Math.atan2(mx, mz);
         }
+        AbiWorld.collide(player.root.position);
         player.walkPhase += dt * 11;
         player.leftLeg.rotation.x = Math.sin(player.walkPhase) * 0.55;
         player.rightLeg.rotation.x = -Math.sin(player.walkPhase) * 0.55;
@@ -2039,7 +1739,7 @@
         } else if (player.attackType === "groundFist") {
           setIndexFingerExtended(false);
           // 3-phase Top-to-Bottom Overhead Right-Fist Concrete Slam!
-          const p = 1 - player.attackTimer / 0.48; // 0 -> 1
+          const p = 1 - player.attackTimer / 0.58; // 0 -> 1
           if (p < 0.32) {
             // Phase 1: Raise right fist high above head, lean torso back
             const k = p / 0.32;
@@ -2075,7 +1775,7 @@
         } else {
           setIndexFingerExtended(false);
           // 3-phase Right-Handed Strongman Power Punch: Wind-up -> Explosive Strike -> Recovery
-          const p = 1 - player.attackTimer / 0.48; // 0 -> 1
+          const p = 1 - player.attackTimer / 0.58; // 0 -> 1
           if (p < 0.25) {
             // Phase 1: Pull right shoulder & fist back, twist torso right
             const k = p / 0.25;
@@ -2153,7 +1853,7 @@
       // Rebar Pickup collision
       rebarPickups.forEach(r => {
         if (!r.collected) {
-          r.group.rotation.y += dt * 2;
+          r.group.userData.ring.material.opacity = 0.35 + Math.sin(now * 0.004) * 0.2;
           if (r.pos.distanceTo(player.root.position) < 2.0) {
             r.collected = true;
             r.group.visible = false;
@@ -2167,6 +1867,26 @@
 
       // Truck Pull prompt & Tow Rope
       if (truckObj && !truckObj.pulled) {
+        const goal = truckObj.startX - (truckObj.progress / 100) * 10;
+        const step = (goal - truckObj.group.position.x) * (1 - Math.exp(-dt * 3.2));
+        truckObj.group.position.x += step;
+        truckObj.solid.x += step;
+        if (Math.abs(step) > 0.002 && player.root.position.distanceTo(truckObj.group.position) < 9) {
+          player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + step, -23, 23);
+          player.walkPhase += Math.abs(step) * 1.4;
+          AbiWorld.collide(player.root.position);
+        }
+        truckObj.wheels.forEach(w => { w.rotation.z -= step / 0.85; });
+        if (truckObj.progress >= 100 && truckObj.group.position.x - goal < 0.2) {
+          truckObj.pulled = true;
+          if (towRope) towRope.visible = false;
+          score += 500;
+          sfx.victory();
+          showCallout(I18N[currentLang].calloutTruck);
+          updateHUD();
+        }
+      }
+      if (truckObj && !truckObj.pulled) {
         const dist = player.root.position.distanceTo(truckObj.group.position);
         const prompt = document.getElementById("pull-prompt");
         if (dist < 7.5) {
@@ -2174,8 +1894,8 @@
           prompt.classList.remove("hidden");
           if (towRope) {
             towRope.visible = true;
-            const pA = player.root.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-            const pB = truckObj.group.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+            const pA = window.ElminRig?.handPoint(new THREE.Vector3()) || player.root.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+            const pB = truckObj.group.position.clone().add(truckObj.hook);
             towRope.position.copy(pA).lerp(pB, 0.5);
             towRope.scale.set(1, 1, pA.distanceTo(pB));
             towRope.lookAt(pB);
@@ -2234,7 +1954,7 @@
             sfx.rebar();
           } else {
             dr.landed = true;
-            dr.mesh.rotation.z = Math.PI / 2;
+            dr.mesh.rotation.set(0, dr.mesh.rotation.y, Math.PI / 2);
           }
         }
       });
@@ -2277,10 +1997,15 @@
         camera.rotation.z = 0;
       } else {
         camera.rotation.order = "XYZ";
+        closeUp += ((player.rebarAnimTimer > 0.35 ? 1 : 0) - closeUp) * (1 - Math.exp(-dt * 3));
+        if (player.rebarAnimTimer > 0 && !moving) {
+          const turn = Math.atan2(Math.sin(0.2 - player.root.rotation.y), Math.cos(0.2 - player.root.rotation.y));
+          player.root.rotation.y += turn * (1 - Math.exp(-dt * 7));
+        }
         const targetCam = new THREE.Vector3(
-          player.root.position.x,
-          9.2,
-          player.root.position.z + 12.2
+          player.root.position.x + 0.9 * closeUp,
+          9.2 - 4.7 * closeUp,
+          player.root.position.z + 12.2 - 4.9 * closeUp
         );
         if (shakeTime > 0) {
           shakeTime -= dt;
@@ -2288,7 +2013,7 @@
           targetCam.y += (Math.random() - 0.5) * 0.6;
         }
         camera.position.lerp(targetCam, 0.1);
-        camera.lookAt(player.root.position.x, 1.8, player.root.position.z);
+        camera.lookAt(player.root.position.x, 1.8 + 0.75 * closeUp, player.root.position.z);
       }
 
       checkVictory();
@@ -2301,6 +2026,8 @@
       camera.lookAt(px, 2.7, pz);
     }
 
+    window.ElminRig?.update(player, now);
+    AbiWorld.update(gameState === "paused" ? 0 : dt, camera);
     renderer.render(scene, camera);
   }
 
