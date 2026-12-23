@@ -444,15 +444,15 @@ window.ElminRig = (() => {
     rfoot: [-0.25, 0.123, -0.1, 0, 0.15], lfoot: [0.24, 0.123, 0.06, 0, -0.15]
   };
   const BAR_FLEX = {
-    hip: [0.02, -0.02, 0.02], hipR: [0, 0.05, 0], chest: [-0.14, 0.12, -0.05], head: [-0.04, -0.5, 0], lift: [0.3, 0],
+    hip: [0.02, -0.02, 0.02], hipR: [0, 0.05, 0], chest: [-0.14, 0.12, -0.05], head: [-0.04, -0.5, 0], lift: [0.3, 0], push: [0, 0],
     rh: [-0.42, 1.68, 0.0], rp: [-1, -0.3, -0.1], rf: [0, 1, 0], rn: [1, 0, -0.25], rc: [1.4, 0, 1],
     lh: [0.31, 1.04, 0.1], lp: [1, 0.1, -0.5], lf: [-0.6, -0.5, 0.5], ln: [-0.6, 0, -0.7], lc: [1.3, 0, 0.2],
     rfoot: [-0.25, 0.123, -0.08, 0, 0.1], lfoot: [0.24, 0.123, 0.02, 0, -0.1]
   };
   const BAR_OFF = {
-    hip: [0, -0.07, 0.02], hipR: [0.05, 0, 0], chest: [0.22, -0.04, 0], head: [0.3, 0, 0], lift: [0, 0],
-    rh: [-0.13, 1.14, 0.33], rp: [-0.9, -0.5, -0.2], rf: [0.15, -0.2, 1], rn: [0, -1, 0], rc: [0.9, 0, 1],
-    lh: [0.12, 1.14, 0.36], lp: [0.9, -0.5, -0.2], lf: [-0.4, -0.1, 1], ln: [-1, -0.3, 0], lc: [0.9, 0, 0],
+    hip: [0, -0.07, 0.02], hipR: [0.05, 0, 0], chest: [0.3, -0.04, 0], head: [0.34, 0, 0], lift: [0, 0], push: [0.35, 0.5],
+    rh: [-0.11, 1.22, 0.41], rp: [-0.9, -0.5, -0.2], rf: [0.15, -0.2, 1], rn: [0, -1, 0], rc: [0.9, 0, 1],
+    lh: [0.12, 1.22, 0.42], lp: [0.9, 0.1, 0.6], lf: [-0.4, -0.1, 1], ln: [-1, -0.3, 0], lc: [0.9, 0, 0],
     rfoot: [-0.25, 0.123, -0.1, 0, 0.15], lfoot: [0.24, 0.123, 0.06, 0, -0.15]
   };
   const VIEW_IDLE = {
@@ -597,7 +597,7 @@ window.ElminRig = (() => {
     const p = copyPose(IDLE);
     blend(p, BAR_LOW, 1);
     blend(p, BAR_HOLD, span(t, 0.12, 0.6));
-    const strain = span(t, 0.55, 0.8) * (1 - span(t, 4.1, 4.35));
+    const strain = span(t, 0.55, 0.8) * (1 - span(t, 4.2, 4.5));
     const shake = Math.sin(t * 47) * 0.0035 * strain;
     const w = wind(t);
     const done = 1 - span(t, WIND_END, 4.5);
@@ -661,6 +661,7 @@ window.ElminRig = (() => {
         l.pole.lerp(V(lerp(0.95, 0.6, far), lerp(-0.29, 0.5, far), lerp(0.59, 0.6, far)), onBar);
         l.curl = lerp(l.curl, lerp(1.3, 0.5, open), onBar);
       }
+      l.target.z += 0.1 * Math.sin(Math.PI * clamp((t - 4.16) / 0.34));
       const grab = span(t, 4.9, 5.08) * (1 - span(t, REBAR_RELEASE, REBAR_RELEASE + 0.2));
       if (grab > 0) {
         const point = frame.wrist.clone().addScaledVector(frame.axis, 0.1 - slide).addScaledVector(frame.side, 0.09).addScaledVector(frame.palm, -0.03);
@@ -768,13 +769,14 @@ window.ElminRig = (() => {
       return p;
     };
 
+    const hold = wrapping ? s.rebar * (1 - span(t, 5.46, 5.88)) : 0;
     const run = (r, rod, isView) => {
       const p = make(isView);
       let left = null, lift = 0;
       rod.mesh.visible = false;
       if (s.rebar > 0.01 && wrapping) {
         const info = rebarPose(t);
-        const w = s.rebar;
+        const w = hold;
         if (isView) blend(info.p, VIEW_FLEX, info.flex, Object.keys(VIEW_FLEX));
         blend(p, info.p, w, KEYS.filter(k => !LOWER.includes(k)));
         blend(p, info.p, w * (1 - s.move), LOWER);
@@ -783,15 +785,15 @@ window.ElminRig = (() => {
       }
       if (isView) {
         viewSkin.setDrawRange(0, wrapping ? Infinity : lowerArm);
-        const drop = VIEW_DROP * (1 - (wrapping ? s.rebar : 0));
+        const drop = VIEW_DROP * (1 - hold);
         p.rh[1] += drop; p.lh[1] += drop;
-        p.rp = lerp3(p.rp, [-0.4, -1, -0.15], 1 - (wrapping ? s.rebar : 0));
-        p.lp = lerp3(p.lp, [0.4, -1, -0.15], 1 - (wrapping ? s.rebar : 0));
+        p.rp = lerp3(p.rp, [-0.4, -1, -0.15], 1 - hold);
+        p.lp = lerp3(p.lp, [0.4, -1, -0.15], 1 - hold);
         p.hip = p.hip.map(v => v * 0.25);
         p.hipR = [0, 0, 0];
         p.chest = p.chest.map(v => v * 0.35);
         const strip = span(t, 4.85, 5.08);
-        r.body.position.set(0, (-1.5 - drop + lift * lerp(-0.12, 0.08, strip)) * HEIGHT / 1.8517, -(0.1 + lift * lerp(0.15, 0.2, strip)) * HEIGHT / 1.8517);
+        r.body.position.set(0, (-1.5 - drop + lift * lerp(-0.12, 0.02, strip)) * HEIGHT / 1.8517, -(0.1 + lift * lerp(0.15, 0.12, strip)) * HEIGHT / 1.8517);
       }
       r.solve(p, left);
     };
