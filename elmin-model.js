@@ -7,6 +7,7 @@ window.ElminRig = (() => {
   const SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
   const FINGERS = ["Index", "Middle", "Ring", "Pinky"];
   const TAU = Math.PI * 2;
+  const SIZE = HEIGHT / 1.8517;
 
   const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
   const Q = () => new THREE.Quaternion();
@@ -63,6 +64,28 @@ window.ElminRig = (() => {
     return { json, attr, index, material, inverse: read(json.skins[0].inverseBindMatrices) };
   }
 
+  function dye(base) {
+    const material = base.clone(), color = new THREE.Color();
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.shirtTint = { value: color };
+      shader.vertexShader = "varying vec3 vRest;\n" + shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+        vRest = position;`);
+      shader.fragmentShader = "uniform vec3 shirtTint;\nvarying vec3 vRest;\n" + shader.fragmentShader
+        .replace("#include <map_fragment>", `#include <map_fragment>
+        float hem = 0.88413 - vRest.z * ( 0.02169 + vRest.z * ( 0.48215 + vRest.z * 0.62089 ) );
+        float shirt = smoothstep( -0.004, 0.0, vRest.y - hem )
+          * ( 1.0 - smoothstep( 0.0, 0.008, vRest.y - min( 1.6, 1.543 - 0.48 * vRest.z ) ) )
+          * ( 1.0 - smoothstep( -0.005, 0.015, abs( vRest.x ) - 0.35 * vRest.y ) )
+          * ( 1.0 - smoothstep( 0.09, 0.22, max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) ) );
+        vec3 dyed = shirtTint * min( 1.3, 0.4 + dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) ) * 24.0 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, dyed, shirt );`)
+        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        totalEmissiveRadiance = mix( totalEmissiveRadiance, emissive * dyed, shirt );`);
+    };
+    material.customProgramCacheKey = () => "abi-shirt";
+    return { material, color };
+  }
+
   function armIndex(data) {
     const { json, attr, index } = data;
     const within = (name) => {
@@ -84,18 +107,21 @@ window.ElminRig = (() => {
     return new Uint16Array(out);
   }
 
-  let viewSkin = null, lowerArm = 0;
+  function shapeOf(data, kind) {
+    if (!data[kind]) {
+      const geometry = data[kind] = new THREE.BufferGeometry();
+      Object.keys(data.attr).forEach(k => geometry.setAttribute(k, data.attr[k]));
+      geometry.setIndex(new THREE.BufferAttribute(kind === "arms" ? armIndex(data) : data.index, 1));
+    }
+    return data[kind];
+  }
 
   function instantiate(data, armsOnly) {
-    const { json, attr } = data;
-    const geometry = new THREE.BufferGeometry();
-    Object.keys(attr).forEach(k => geometry.setAttribute(k, attr[k]));
-    geometry.setIndex(new THREE.BufferAttribute(armsOnly ? armIndex(data) : data.index, 1));
-    const mesh = new THREE.SkinnedMesh(geometry, data.material);
-    if (!armsOnly) mesh.normalizeSkinWeights();
-    else {
-      viewSkin = geometry;
-      lowerArm = data.lowerArm;
+    const { json } = data;
+    const mesh = new THREE.SkinnedMesh(shapeOf(data, armsOnly ? "arms" : "whole"), data.material);
+    if (!armsOnly && !data.weighed) {
+      mesh.normalizeSkinWeights();
+      data.weighed = true;
     }
     mesh.castShadow = !armsOnly;
     mesh.receiveShadow = !armsOnly;
@@ -114,11 +140,12 @@ window.ElminRig = (() => {
     json.scenes[0].nodes.forEach(i => body.add(nodes[i]));
     body.add(mesh);
     body.updateMatrixWorld(true);
-    const inverses = joints.map((_, i) => new THREE.Matrix4().fromArray(data.inverse, i * 16));
-    mesh.bind(new THREE.Skeleton(joints.map(i => nodes[i]), inverses), new THREE.Matrix4());
+    data.inverses = data.inverses || joints.map((_, i) => new THREE.Matrix4().fromArray(data.inverse, i * 16));
+    mesh.bind(new THREE.Skeleton(joints.map(i => nodes[i]), data.inverses), new THREE.Matrix4());
     const bones = {};
     joints.forEach(i => { bones[nodes[i].name] = nodes[i]; });
-    return { body, bones };
+    body.traverse(o => { o.userData.elmin = true; });
+    return { body, bones, mesh };
   }
 
   function makeRod(material, radius = 0.0135) {
@@ -241,7 +268,7 @@ window.ElminRig = (() => {
     const a = (i + 0.25) / 5 * TAU;
     return { out: Math.cos(a) * 0.0225, front: Math.sin(a) * 0.0225, slip: [0.022, -0.016, 0.008, -0.026, 0.014][i] };
   });
-  const bend = (() => {
+  const makeBend = () => {
     const n = 160, ds = BUNDLE_HALF / n, width = 0.075;
     const X = new Float32Array(n + 1), Y = new Float32Array(n + 1);
     const top = Math.tanh(BUNDLE_HALF / width);
@@ -264,9 +291,9 @@ window.ElminRig = (() => {
       return out;
     };
     return { set, at };
-  })();
+  };
 
-  function makeBundle(material) {
+  function makeBundle(material, bend) {
     const rust = material.clone();
     rust.color.multiplyScalar(1.5);
     const rods = BUNDLE_RING.map(() => makeRod(rust, BUNDLE_ROD));
@@ -307,7 +334,7 @@ window.ElminRig = (() => {
   }
 
   function makeRig(data, armsOnly) {
-    const { body, bones } = instantiate(data, armsOnly);
+    const { body, bones, mesh } = instantiate(data, armsOnly);
     const rest = {}, cur = {};
     Object.keys(bones).forEach(name => {
       rest[name] = { q: bones[name].getWorldQuaternion(Q()), p: bones[name].getWorldPosition(V()), l: bones[name].quaternion.clone() };
@@ -429,7 +456,9 @@ window.ElminRig = (() => {
         const up = Math.max(0, f[3]);
         const yaw = Q().setFromAxisAngle(AY, f[4]);
         const target = V(f[0], f[1] + 0.17 * Math.sin(up), f[2] + 0.1 * (1 - Math.cos(up)));
-        const q = reach(L, target, V(s * 0.3, 0, 1).applyQuaternion(yaw));
+        const knee = V(s * 0.3, 0, 1).applyQuaternion(yaw);
+        if (p.lie) knee.lerp(V(s * 0.45, 1, 0), p.lie);
+        const q = reach(L, target, knee);
         turn(L.b, q.frame.multiply(L.kf));
         place(L.c);
         turn(L.c, yaw.clone().multiply(Q().setFromAxisAngle(AX, f[3])).multiply(rest[L.c].q));
@@ -439,7 +468,7 @@ window.ElminRig = (() => {
       });
       return chest;
     };
-    return { body, bones, solve };
+    return { body, bones, mesh, solve, from: null };
   }
 
   const flip = (a) => [-a[0], a[1], a[2]];
@@ -635,6 +664,67 @@ window.ElminRig = (() => {
     return p;
   }
 
+  const SQUAT = {
+    hip: [0, -0.34, -0.17], hipR: [0.12, 0, 0], chest: [0.42, 0.06, 0], head: [0.12, 0, 0], lift: [0.12, 0.12],
+    rh: [-0.45, 1.13, 0.2], rp: [-0.7, -0.4, -0.8], rf: [-0.25, -0.2, 1], rn: [0.4, -1, 0], rc: [0.35, 0, 0.3],
+    lh: [0.44, 1.16, 0.18], lp: [0.7, -0.4, -0.8], lf: [0.25, -0.1, 1], ln: [-0.4, -1, 0], lc: [0.35, 0, 0.3],
+    rfoot: [-0.22, 0.123, -0.03, 0, 0.15], lfoot: [0.22, 0.123, -0.03, 0, -0.15]
+  };
+  const SIT = {
+    hip: [0, -0.64, -0.47], hipR: [-0.45, 0, 0], chest: [-0.4, 0.05, 0], head: [0.02, 0, 0], lift: [0.15, 0.15],
+    rh: [-0.56, 1.08, -0.1], rp: [-0.8, -0.3, -0.6], rf: [-0.5, -0.8, 0.3], rn: [0.3, -0.5, 0.8], rc: [0.3, 0, 0.3],
+    lh: [0.56, 1.1, -0.1], lp: [0.8, -0.3, -0.6], lf: [0.5, -0.8, 0.3], ln: [-0.3, -0.5, 0.8], lc: [0.3, 0, 0.3],
+    rfoot: [-0.21, 0.123, 0.0, 0, 0.1], lfoot: [0.21, 0.123, 0.0, 0, -0.1]
+  };
+  const TIP = {
+    hip: [0, -0.68, -0.5], hipR: [-1.2, 0, 0], chest: [-1.25, 0.02, 0], head: [-0.85, 0, 0], lift: [0.12, 0.12],
+    rh: [-0.6, 1.12, -0.12], rp: [-0.7, -0.5, -0.2], rf: [-0.7, -0.7, 0], rn: [0.2, 0, 1], rc: [0.35, 0, 0.2],
+    lh: [0.6, 1.14, -0.12], lp: [0.7, -0.5, -0.2], lf: [0.7, -0.7, 0], ln: [-0.2, 0, 1], lc: [0.35, 0, 0.2],
+    rfoot: [-0.21, 0.123, 0.08, -0.2, 0.05], lfoot: [0.21, 0.123, 0.08, -0.2, -0.05]
+  };
+  const LIE = {
+    hip: [0, -0.69, -0.48], hipR: [-1.5708, 0, 0], chest: [-1.5708, 0, 0], head: [-2.05, 0.06, 0], lift: [0.05, 0.05],
+    rh: [-0.57, 1.05, -0.195], rp: [-0.8, -0.5, -0.12], rf: [-0.5, -0.85, 0], rn: [0.25, 0, 1], rc: [0.45, 0, 0.2],
+    lh: [0.59, 1.08, -0.195], lp: [0.8, -0.5, -0.12], lf: [0.5, -0.85, 0], ln: [-0.25, 0, 1], lc: [0.45, 0, 0.2],
+    rfoot: [-0.25, 0.123, 0.25, -1.4, 0], lfoot: [0.27, 0.123, 0.19, -1.2, 0]
+  };
+  const FALL = [[0, {}], [0.3, SQUAT], [0.56, SIT], [0.8, TIP], [1, LIE]].map(([at, pose]) => ({ at, pose: blend(copyPose(IDLE), pose, 1), slope: copyPose(IDLE) }));
+  FALL.forEach((k, i) => KEYS.forEach(n => k.slope[n].forEach((_, j) => {
+    const rise = (a, b) => (b.pose[n][j] - a.pose[n][j]) / (b.at - a.at);
+    const l = i ? rise(FALL[i - 1], k) : 0, r = i < FALL.length - 1 ? rise(k, FALL[i + 1]) : l * 0.4;
+    k.slope[n][j] = l * r <= 0 ? 0 : 2 * l * r / (l + r);
+  })));
+
+  function fallPose(live, d) {
+    let i = 0;
+    while (i < FALL.length - 2 && d > FALL[i + 1].at) i++;
+    const a = FALL[i], b = FALL[i + 1], w = b.at - a.at, t = (d - a.at) / w, keep = 1 - span(d, 0, 0.24);
+    const p = copyPose(IDLE);
+    KEYS.forEach(k => p[k].forEach((rest, j) => {
+      p[k][j] = hermite(a.pose[k][j], b.pose[k][j], a.slope[k][j] * w, b.slope[k][j] * w, t) + (live[k][j] - rest) * keep;
+    }));
+    [p.rfoot, p.lfoot].forEach(f => { const a = Math.max(0, -f[3]); f[1] += (0.123 * (Math.cos(a) - 1) + 0.083 * Math.sin(a)) * (1 - keep); });
+    p.lie = span(d, 0.35, 0.85);
+    return p;
+  }
+
+  function flinch(live, h, free, isView) {
+    const p = copyPose(live);
+    p.lie = live.lie;
+    p.lift[0] += 0.24 * h; p.lift[1] += 0.24 * h;
+    if (isView) {
+      p.chest[0] -= 0.1 * h;
+      [p.rh, p.lh].forEach(a => { a[1] += 0.05 * h; a[2] -= 0.06 * h; });
+      return p;
+    }
+    p.hip[1] -= 0.03 * h; p.hip[2] -= 0.08 * h;
+    p.hipR[0] -= 0.1 * h;
+    p.chest[0] -= 0.36 * h; p.chest[1] += 0.1 * h;
+    p.head[0] -= 0.6 * h; p.head[1] += 0.12 * h;
+    [p.rh, p.lh].forEach((a, i) => { a[0] += (i ? 0.05 : -0.05) * h * free; a[1] += 0.05 * h * free; a[2] += 0.12 * h * free; });
+    return p;
+  }
+
   const DEG = TAU / 360;
   const WIND_START = 0.95, WIND_END = 4.25;
   const STROKES = (() => {
@@ -747,7 +837,7 @@ window.ElminRig = (() => {
     };
   }
 
-  function foldPose(f) {
+  function foldPose(f, bend) {
     const done = clamp((f.fold - 0.18) / 0.82), P = f.power, S = f.show, ask = f.ask;
     const phi = BUNDLE_FOLD * done + 0.13 * P * (1 - done);
     const lean = 0.08 + 0.15 * P + 0.05 * done - 0.16 * S - 0.1 * ask;
@@ -804,186 +894,277 @@ window.ElminRig = (() => {
     bundle.draw(bundle.frame);
   }
 
-  let rig = null, view = null, bundles = [], current = null, fpRoot = null;
-  let rods = [];
-  const state = { time: 0, last: 0, phase: 0, move: 0, rebar: 0, pull: 0, yaw: null, pos: V(), fold: null };
+  let assets = null, count = 0;
+  const waiting = [];
 
   function hideOld(root, keep) {
     root.traverse(o => { if (o.isMesh && !o.userData.elmin) o.visible = false; });
     if (keep && keep.parent) keep.parent.remove(keep);
   }
 
-  function attach(model, fp) {
-    current = model;
-    if (fp) fpRoot = fp;
-    state.yaw = null;
-    state.move = 0;
-    state.fold = null;
-    if (!rig) return;
-    const mat = model.rebarRings[0].material;
-    if (!rods.length) {
-      rods = [rig, view].map(r => {
-        const rod = makeRod(mat);
-        rod.mesh.visible = false;
-        r.body.add(rod.mesh);
-        r.body.traverse(o => { o.userData.elmin = true; });
-        return rod;
-      });
-      bundles = [rig, view].map(r => {
-        const bundle = makeBundle(mat);
-        bundle.meshes.forEach(m => { m.castShadow = true; m.frustumCulled = false; r.body.add(m); });
-        r.body.traverse(o => { o.userData.elmin = true; });
-        return bundle;
-      });
-    }
-    hideOld(model.root, model.rebarArmCoil);
-    model.root.add(rig.body);
-    if (fpRoot) {
-      hideOld(fpRoot.root, fpRoot.fpRebarCoil);
-      fpRoot.root.add(view.body);
-    }
-  }
+  function makeAbi(local) {
+    const bend = makeBend();
+    const s = { time: local ? 0 : ++count * 2.7, last: 0, phase: 0, move: 0, rebar: 0, pull: 0, yaw: null, pos: V(), fold: null, hurt: 0 };
+    let rigs = [], rods = [], bundles = [], root = null, metal = null, coil = null, fpRoot = null;
+    let shirt = null, dyed = null, away = true;
 
-  function update(player, now) {
-    if (!rig || !player || !current || current.root !== player.root) return;
-    const s = state;
-    const dt = Math.min(0.05, Math.max(0, (now - s.last) / 1000));
-    s.last = now;
-    s.time += dt;
-    const root = player.root;
-    const travelled = Math.hypot(root.position.x - s.pos.x, root.position.z - s.pos.z);
-    s.pos.copy(root.position);
-    const pace = dt > 0 && travelled < 1 ? travelled / dt : 0;
-    s.move += (smooth(clamp(pace / 3)) - s.move) * (1 - Math.exp(-dt * 8));
-    if (s.move < 0.02 && pace < 0.1) s.phase = 0.6;
-    s.phase += (travelled < 1 ? travelled : 0) / CYCLE * TAU;
-
-    const ry = root.rotation.y;
-    if (s.yaw === null) s.yaw = ry;
-    let diff = ((ry - s.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
-    const quick = player.attackTimer > 0 ? 26 : 10;
-    s.yaw += diff * (1 - Math.exp(-dt * quick));
-    diff = ry - s.yaw;
-
-    const pulling = (player.pullTimer || 0) > 0;
-    s.pull += ((pulling ? 1 : 0) - s.pull) * (1 - Math.exp(-dt * 14));
-    const wrapping = player.rebarAnimTimer > 0;
-    if (player.rebarFailMode && !s.fold) s.fold = { time: 0, tap: 9, count: 0, seen: 0, power: 0, ask: 0, side: 1, fold: 0, show: 0, raise: 0, loose: 0, weight: 0 };
-    const f = s.fold;
-    if (f) {
-      const power = player.rebarFailPower || 0, gone = player.rebarFailDropped || !player.rebarFailMode;
-      if (!gone && power > f.seen + 0.3) {
-        f.tap = f.count ? 0 : -0.35;
-        f.count++;
-        f.side = -f.side;
+    function paint() {
+      if (!rigs.length) return;
+      if (shirt !== null) {
+        dyed = dyed || dye(assets.material);
+        dyed.color.set(shirt);
       }
-      f.seen = power;
-      f.time += dt;
-      f.tap += dt;
-      const stuck = f.count < 4;
-      const effort = gone ? 0 : span(f.tap, -0.04, 0.14) * (1 - 0.92 * (stuck ? span(f.tap, 0.24, 0.5) : span(f.tap, 0.62, 1.2)));
-      const ask = gone || f.count !== 3 ? 0 : span(f.tap, 0.24, 0.46) * (1 - span(f.tap, 1.84, 2.2));
-      f.power += (effort - f.power) * (1 - Math.exp(-dt * 18));
-      f.ask += (ask - f.ask) * (1 - Math.exp(-dt * 12));
-      if (!gone) {
-        const k = player.rebarFailShow || 0;
-        f.fold = player.rebarFailProgress || 0;
-        f.show = span(k, 0, 0.42) * (1 - span(k, 0.7, 1));
-      } else f.loose += dt;
-      f.raise = span(f.time, 0.08, 0.5);
-      f.weight = span(f.time, 0, 0.26) * (1 - span(f.loose, 0.05, 0.55));
-      if (f.loose > 0.56) s.fold = null;
+      rigs.forEach(r => { r.mesh.material = shirt === null ? assets.material : dyed.material; });
     }
-    s.rebar += ((wrapping ? 1 : 0) - s.rebar) * (1 - Math.exp(-dt * (wrapping ? 16 : 7)));
-    const t = REBAR_TIME - player.rebarAnimTimer;
 
-    const make = (isView) => {
-      const p = copyPose(IDLE);
-      if (isView) blend(p, VIEW_IDLE, 1);
-      idlePose(p, s.time, isView);
-      if (isView) {
-        const bob = Math.sin(s.phase * 2) * 0.012 * s.move, sway = Math.cos(s.phase) * s.move;
-        p.rh[1] += bob; p.lh[1] += bob;
-        p.rh[2] -= sway * 0.045; p.lh[2] += sway * 0.045;
-      } else blend(p, walkPose(s.phase), s.move);
-      const lower = isView ? 1 : 1 - s.move;
-      if (s.pull > 0.01) {
-        const q = copyPose(p);
-        track(q, PULL, pulling ? 1 - player.pullTimer / 0.6 : 1, 1);
-        blend(p, q, s.pull);
-        if (isView) { p.rh[1] += 0.2 * s.pull; p.lh[1] += 0.2 * s.pull; }
+    function tint(color) {
+      shirt = color === undefined ? null : color;
+      paint();
+    }
+
+    function build() {
+      rigs = (local ? [false, true] : [false]).map(armsOnly => makeRig(assets, armsOnly));
+      rigs.forEach(r => r.body.scale.setScalar(SIZE));
+      if (local) rigs[1].body.rotation.y = Math.PI;
+      paint();
+    }
+
+    function mount() {
+      if (!assets) return;
+      if (!rigs.length && (local || root)) build();
+      if (!root) return;
+      if (!rods.length) {
+        rods = rigs.map(r => {
+          const rod = makeRod(metal);
+          rod.mesh.visible = false;
+          r.body.add(rod.mesh);
+          return rod;
+        });
+        bundles = rigs.map(r => {
+          const bundle = makeBundle(metal, bend);
+          bundle.meshes.forEach(m => { m.castShadow = true; m.frustumCulled = false; r.body.add(m); });
+          r.body.traverse(o => { o.userData.elmin = true; });
+          return bundle;
+        });
       }
-      if (player.attackTimer > 0 && !wrapping) {
-        const kind = player.attackType;
-        const total = kind === "finger" ? 0.28 : 0.58;
-        const k = clamp(1 - player.attackTimer / total);
-        track(p, kind === "finger" ? POKE : kind === "groundFist" ? SLAM : PUNCH, k, lower);
-        if (isView) {
-          const c = Math.sin(Math.PI * clamp(k / 0.9));
-          p.rh[0] = lerp(p.rh[0], -0.1, c * 0.8);
-          p.rh[1] = Math.max(p.rh[1], lerp(1.3, kind === "groundFist" ? 1.24 : 1.4, c));
-          p.rh[2] += c * 0.03;
-          if (kind === "finger") {
-            p.rf = lerp3(p.rf, [0.1, 0.32, 1], c);
-            p.rn = lerp3(p.rn, [0.5, -0.9, 0.2], c);
-            p.rc[2] = lerp(p.rc[2], 0.55, c);
-          }
+      if (local) hideOld(root, coil);
+      root.add(rigs[0].body);
+      if (fpRoot) {
+        hideOld(fpRoot.root, fpRoot.fpRebarCoil);
+        fpRoot.root.add(rigs[1].body);
+      }
+    }
+
+    function settle(target, material) {
+      root = target;
+      metal = material;
+      s.yaw = null;
+      s.move = 0;
+      s.fold = null;
+      away = true;
+      mount();
+    }
+
+    function attach(model, fp) {
+      if (fp) fpRoot = fp;
+      coil = model.rebarArmCoil;
+      settle(model.root, model.rebarRings[0].material);
+    }
+
+    function detach() {
+      root = null;
+      s.fold = null;
+      if (!rigs.length) return;
+      rigs[0].body.removeFromParent();
+      rigs[0].body.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+    }
+
+    function update(player, now) {
+      if (!rigs.length || !player || !root || root !== player.root) return;
+      if (!local) {
+        if (!root.visible) { away = true; return; }
+        if (away) {
+          away = false;
+          s.last = now;
+          s.pos.copy(root.position);
+          s.yaw = null;
+          s.move = s.hurt = 0;
+          rigs[0].from = null;
         }
       }
-      return p;
-    };
+      const dt = Math.min(0.05, Math.max(0, (now - s.last) / 1000));
+      s.last = now;
+      s.time += dt;
+      const down = clamp(+player.down || 0), fallen = down > 0;
+      const blow = clamp(+player.hurt || 0);
+      s.hurt = blow > s.hurt ? s.hurt + (blow - s.hurt) * (1 - Math.exp(-dt * 55)) : blow;
+      const travelled = Math.hypot(root.position.x - s.pos.x, root.position.z - s.pos.z);
+      s.pos.copy(root.position);
+      const pace = dt > 0 && travelled < 1 && !fallen ? travelled / dt : 0;
+      s.move += (smooth(clamp(pace / 3)) - s.move) * (1 - Math.exp(-dt * 8));
+      if (s.move < 0.02 && pace < 0.1) s.phase = 0.6;
+      s.phase += (travelled < 1 && !fallen ? travelled : 0) / CYCLE * TAU;
 
-    const hold = wrapping ? s.rebar * (1 - span(t, 5.46, 5.88)) : 0;
-    const run = (r, rod, bundle, isView) => {
-      const p = make(isView);
-      let left = null, lift = 0, fold = null;
-      rod.mesh.visible = false;
-      bundle.show(false);
-      if (s.fold) {
-        fold = foldPose(s.fold);
-        blend(p, fold.p, s.fold.weight, KEYS.filter(k => !LOWER.includes(k)));
-        blend(p, fold.p, s.fold.weight * (1 - s.move), LOWER);
-      } else if (s.rebar > 0.01 && wrapping) {
-        const info = rebarPose(t);
-        const w = hold;
-        if (isView) blend(info.p, VIEW_FLEX, info.flex, Object.keys(VIEW_FLEX));
-        blend(p, info.p, w, KEYS.filter(k => !LOWER.includes(k)));
-        blend(p, info.p, w * (1 - s.move), LOWER);
-        left = leftOnBar(rod, t, info);
-        lift = w * (1 - info.flex);
-      }
-      const grip = fold ? s.fold.weight : hold;
-      if (isView) {
-        viewSkin.setDrawRange(0, wrapping || fold ? Infinity : lowerArm);
-        const drop = VIEW_DROP * (1 - grip);
-        p.rh[1] += drop; p.lh[1] += drop;
-        p.rp = lerp3(p.rp, [-0.4, -1, -0.15], 1 - grip);
-        p.lp = lerp3(p.lp, [0.4, -1, -0.15], 1 - grip);
-        p.hip = p.hip.map(v => v * 0.25);
-        p.hipR = [0, 0, 0];
-        p.chest = p.chest.map(v => v * 0.35);
-        const strip = span(t, 4.85, 5.08);
-        const up = fold ? VIEW_FOLD[0] * grip : lift * lerp(-0.12, 0.02, strip);
-        const back = fold ? VIEW_FOLD[1] * grip : lift * lerp(0.15, 0.12, strip);
-        r.body.position.set(0, (-1.5 - drop + up) * HEIGHT / 1.8517, -(0.1 + back) * HEIGHT / 1.8517);
-      }
-      const chest = r.solve(p, left);
-      if (fold && !s.fold.loose && s.fold.weight > 0.5) holdBundle(bundle, fold, p, chest);
-    };
+      const ry = root.rotation.y;
+      if (s.yaw === null) s.yaw = ry;
+      let diff = ((ry - s.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI;
+      const attacking = player.attackTimer > 0 && !fallen;
+      const quick = attacking ? 26 : 10;
+      s.yaw += diff * (1 - Math.exp(-dt * quick));
+      diff = ry - s.yaw;
 
-    if (player.root.visible) {
-      rig.body.rotation.y = -diff;
-      rig.body.position.y = -root.position.y;
-      run(rig, rods[0], bundles[0], false);
+      const pulling = (player.pullTimer || 0) > 0 && !fallen;
+      s.pull += ((pulling ? 1 : 0) - s.pull) * (1 - Math.exp(-dt * 14));
+      const wrapping = player.rebarAnimTimer > 0 && !fallen;
+      if (fallen) s.fold = null;
+      else if (player.rebarFailMode && !s.fold) s.fold = { time: 0, tap: 9, count: 0, seen: 0, power: 0, ask: 0, side: 1, fold: 0, show: 0, raise: 0, loose: 0, weight: 0 };
+      const f = s.fold;
+      if (f) {
+        const power = player.rebarFailPower || 0, gone = player.rebarFailDropped || !player.rebarFailMode;
+        if (!gone && power > f.seen + 0.3) {
+          f.tap = f.count ? 0 : -0.35;
+          f.count++;
+          f.side = -f.side;
+        }
+        f.seen = power;
+        f.time += dt;
+        f.tap += dt;
+        const stuck = f.count < 4;
+        const effort = gone ? 0 : span(f.tap, -0.04, 0.14) * (1 - 0.92 * (stuck ? span(f.tap, 0.24, 0.5) : span(f.tap, 0.62, 1.2)));
+        const ask = gone || f.count !== 3 ? 0 : span(f.tap, 0.24, 0.46) * (1 - span(f.tap, 1.84, 2.2));
+        f.power += (effort - f.power) * (1 - Math.exp(-dt * 18));
+        f.ask += (ask - f.ask) * (1 - Math.exp(-dt * 12));
+        if (!gone) {
+          const k = player.rebarFailShow || 0;
+          f.fold = player.rebarFailProgress || 0;
+          f.show = span(k, 0, 0.42) * (1 - span(k, 0.7, 1));
+        } else f.loose += dt;
+        f.raise = span(f.time, 0.08, 0.5);
+        f.weight = span(f.time, 0, 0.26) * (1 - span(f.loose, 0.05, 0.55));
+        if (f.loose > 0.56) s.fold = null;
+      }
+      s.rebar += ((wrapping ? 1 : 0) - s.rebar) * (1 - Math.exp(-dt * (wrapping ? 16 : 7)));
+      const t = REBAR_TIME - player.rebarAnimTimer;
+
+      const make = (isView) => {
+        const p = copyPose(IDLE);
+        if (isView) blend(p, VIEW_IDLE, 1);
+        idlePose(p, s.time, isView);
+        if (isView) {
+          const bob = Math.sin(s.phase * 2) * 0.012 * s.move, sway = Math.cos(s.phase) * s.move;
+          p.rh[1] += bob; p.lh[1] += bob;
+          p.rh[2] -= sway * 0.045; p.lh[2] += sway * 0.045;
+        } else blend(p, walkPose(s.phase), s.move);
+        const lower = isView ? 1 : 1 - s.move;
+        if (s.pull > 0.01) {
+          const q = copyPose(p);
+          track(q, PULL, pulling ? 1 - player.pullTimer / 0.6 : 1, 1);
+          blend(p, q, s.pull);
+          if (isView) { p.rh[1] += 0.2 * s.pull; p.lh[1] += 0.2 * s.pull; }
+        }
+        if (attacking && !wrapping) {
+          const kind = player.attackType;
+          const total = kind === "finger" ? 0.28 : 0.58;
+          const k = clamp(1 - player.attackTimer / total);
+          track(p, kind === "finger" ? POKE : kind === "groundFist" ? SLAM : PUNCH, k, lower);
+          if (isView) {
+            const c = Math.sin(Math.PI * clamp(k / 0.9));
+            p.rh[0] = lerp(p.rh[0], -0.1, c * 0.8);
+            p.rh[1] = Math.max(p.rh[1], lerp(1.3, kind === "groundFist" ? 1.24 : 1.4, c));
+            p.rh[2] += c * 0.03;
+            if (kind === "finger") {
+              p.rf = lerp3(p.rf, [0.1, 0.32, 1], c);
+              p.rn = lerp3(p.rn, [0.5, -0.9, 0.2], c);
+              p.rc[2] = lerp(p.rc[2], 0.55, c);
+            }
+          }
+        }
+        return p;
+      };
+
+      const hold = wrapping ? s.rebar * (1 - span(t, 5.46, 5.88)) : 0;
+      const run = (r, rod, bundle, isView) => {
+        let p = make(isView);
+        let left = null, lift = 0, fold = null;
+        rod.mesh.visible = false;
+        bundle.show(false);
+        if (s.fold) {
+          fold = foldPose(s.fold, bend);
+          blend(p, fold.p, s.fold.weight, KEYS.filter(k => !LOWER.includes(k)));
+          blend(p, fold.p, s.fold.weight * (1 - s.move), LOWER);
+        } else if (s.rebar > 0.01 && wrapping) {
+          const info = rebarPose(t);
+          const w = hold;
+          if (isView) blend(info.p, VIEW_FLEX, info.flex, Object.keys(VIEW_FLEX));
+          blend(p, info.p, w, KEYS.filter(k => !LOWER.includes(k)));
+          blend(p, info.p, w * (1 - s.move), LOWER);
+          left = leftOnBar(rod, t, info);
+          lift = w * (1 - info.flex);
+        }
+        const grip = fold ? s.fold.weight : hold;
+        if (isView) {
+          r.mesh.geometry.setDrawRange(0, wrapping || fold ? Infinity : assets.lowerArm);
+          const drop = VIEW_DROP * (1 - grip);
+          p.rh[1] += drop; p.lh[1] += drop;
+          p.rp = lerp3(p.rp, [-0.4, -1, -0.15], 1 - grip);
+          p.lp = lerp3(p.lp, [0.4, -1, -0.15], 1 - grip);
+          p.hip = p.hip.map(v => v * 0.25);
+          p.hipR = [0, 0, 0];
+          p.chest = p.chest.map(v => v * 0.35);
+          const strip = span(t, 4.85, 5.08);
+          const up = fold ? VIEW_FOLD[0] * grip : lift * lerp(-0.12, 0.02, strip);
+          const back = fold ? VIEW_FOLD[1] * grip : lift * lerp(0.15, 0.12, strip);
+          r.body.position.set(0, (-1.5 - drop + up - span(down, 0, 0.4) * 1.1) * HEIGHT / 1.8517, -(0.1 + back) * HEIGHT / 1.8517);
+        } else if (fallen) {
+          p = fallPose(r.from || p, down);
+          if (down > 0.5) r.from = null;
+        } else r.from = p;
+        const jolt = s.hurt * (1 - span(down, 0, 0.3));
+        if (jolt > 0.001) p = flinch(p, jolt, 1 - grip, isView);
+        const chest = r.solve(p, left);
+        if (fold && !s.fold.loose && s.fold.weight > 0.5) holdBundle(bundle, fold, p, chest);
+      };
+
+      if (root.visible) {
+        rigs[0].body.rotation.y = -diff;
+        rigs[0].body.position.y = -root.position.y;
+        run(rigs[0], rods[0], bundles[0], false);
+      }
+      if (fpRoot && fpRoot.root.visible) run(rigs[1], rods[1], bundles[1], true);
     }
-    if (fpRoot && fpRoot.root.visible) run(view, rods[1], bundles[1], true);
-  }
 
-  function handPoint(out) {
-    if (!rig || !current) return null;
-    const r = current.root.visible ? rig : view;
-    r.bones.RightHandMiddle1.updateWorldMatrix(true, false);
-    return out.setFromMatrixPosition(r.bones.RightHandMiddle1.matrixWorld);
+    const shown = () => local && !root.visible ? 1 : 0;
+
+    function handPoint(out) {
+      if (!rigs.length || !root) return null;
+      const r = rigs[shown()];
+      r.bones.RightHandMiddle1.updateWorldMatrix(true, false);
+      return out.setFromMatrixPosition(r.bones.RightHandMiddle1.matrixWorld);
+    }
+
+    function dropBundle(material) {
+      const which = root ? shown() : 0, held = bundles.length ? bundles[which].frame : null;
+      const bundle = makeBundle(material, bend);
+      bundle.draw({ center: V(0, 0.38, 0), ex: V(1, 0, 0), eu: V(0, 1, 0), eb: V(0, 0, 1), phi: BUNDLE_FOLD });
+      const inner = new THREE.Group(), group = new THREE.Group();
+      bundle.meshes.forEach(m => { m.castShadow = true; m.frustumCulled = true; if (m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); inner.add(m); });
+      inner.scale.setScalar(SIZE);
+      group.add(inner);
+      if (held) {
+        const { body } = rigs[which];
+        body.updateWorldMatrix(true, false);
+        group.position.copy(body.localToWorld(held.center.clone().addScaledVector(held.eu, -0.38)));
+        group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(held.ex, held.eu, held.eb))
+          .premultiply(body.getWorldQuaternion(Q()));
+      } else if (!local && root) {
+        group.position.copy(root.localToWorld(V(0, 2.6, 1)));
+        root.getWorldQuaternion(group.quaternion);
+      }
+      return group;
+    }
+
+    if (!assets) waiting.push(mount);
+    return { attach, settle, detach, update, handPoint, dropBundle, tint };
   }
 
   function bentRebar(material) {
@@ -1004,34 +1185,21 @@ window.ElminRig = (() => {
     return rod.mesh;
   }
 
-  function dropBundle(material) {
-    const r = current.root.visible ? rig : view, held = bundles[r === rig ? 0 : 1].frame;
-    const bundle = makeBundle(material), size = HEIGHT / 1.8517;
-    bundle.draw({ center: V(0, 0.38, 0), ex: V(1, 0, 0), eu: V(0, 1, 0), eb: V(0, 0, 1), phi: BUNDLE_FOLD });
-    const inner = new THREE.Group(), group = new THREE.Group();
-    bundle.meshes.forEach(m => { m.castShadow = true; m.frustumCulled = true; if (m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); inner.add(m); });
-    inner.scale.setScalar(size);
-    group.add(inner);
-    if (held) {
-      r.body.updateWorldMatrix(true, false);
-      group.position.copy(r.body.localToWorld(held.center.clone().addScaledVector(held.eu, -0.38)));
-      group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(held.ex, held.eu, held.eb))
-        .premultiply(r.body.getWorldQuaternion(Q()));
-    }
-    return group;
+  function actor() {
+    const { settle, detach, update, handPoint, dropBundle, tint } = makeAbi(false);
+    return { attach: settle, detach, update, handPoint, dropBundle, tint };
   }
 
+  const { attach, update, handPoint, dropBundle, tint } = makeAbi(true);
+
   const ready = parse(URL_GLB).then(data => {
-    rig = makeRig(data, false);
-    view = makeRig(data, true);
-    [rig, view].forEach(r => r.body.scale.setScalar(HEIGHT / 1.8517));
-    view.body.rotation.y = Math.PI;
-    if (current) attach(current);
+    assets = data;
+    waiting.splice(0).forEach(mount => mount());
     return true;
   }).catch(err => {
     console.warn("elmin.glb", err);
     return false;
   });
 
-  return { attach, update, handPoint, bentRebar, straightRebar, dropBundle, ready };
+  return { attach, update, handPoint, bentRebar, straightRebar, dropBundle, ready, actor, tint };
 })();

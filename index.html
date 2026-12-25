@@ -29,6 +29,7 @@
       touch-action: none;
       overscroll-behavior: none;
     }
+    .hidden { display: none !important; }
 
     #game-canvas {
       position: fixed; inset: 0; width: 100%; height: 100%; display: block;
@@ -76,7 +77,12 @@
       box-shadow: 0 24px 64px rgba(0,0,0,0.65);
       text-align: center;
       max-height: 92vh;
+      max-height: 92dvh;
       overflow-y: auto;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin; scrollbar-color: rgba(255, 196, 61, 0.45) transparent;
     }
 
     .tricolor-bar {
@@ -187,6 +193,129 @@
     }
     .btn-secondary:hover { background: rgba(255,255,255,0.18); }
 
+    .room-card { max-width: 640px; }
+    .room-card button:disabled { opacity: 0.5; cursor: default; }
+    #room-title {
+      font-size: 28px; font-weight: 900; line-height: 1.15;
+      color: var(--gold); margin-bottom: 14px;
+    }
+    #room-entry { max-width: 360px; margin: 0 auto; }
+    .room-lbl {
+      display: block; font-size: 12px; font-weight: 800; letter-spacing: 1.5px;
+      color: var(--gold); margin-bottom: 6px;
+    }
+    .room-input {
+      display: block; width: 100%; min-width: 0; height: 48px; padding: 0 14px;
+      background: rgba(0,0,0,0.35);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 10px;
+      color: var(--text); caret-color: var(--gold); color-scheme: dark;
+      font-family: inherit; font-size: 17px; font-weight: 700; text-align: center;
+      user-select: text; -webkit-user-select: text;
+      -webkit-appearance: none; appearance: none;
+      transition: 0.2s;
+    }
+    .room-input::placeholder { color: var(--muted); opacity: 0.75; font-weight: 600; letter-spacing: 0; }
+    .room-input:focus {
+      outline: none; border-color: var(--gold);
+      box-shadow: 0 0 0 3px rgba(255, 196, 61, 0.28);
+    }
+    #btn-room-create { width: 100%; margin-top: 12px; }
+    #room-or { margin: 14px 0; font-size: 13px; font-weight: 700; color: var(--muted); }
+    .room-join { display: flex; gap: 8px; }
+    .room-join .room-input { flex: 1; }
+    .room-join .btn-secondary { margin: 0; flex-shrink: 0; }
+    #room-code-input { letter-spacing: 3px; }
+
+    .room-code-row {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+      gap: 2px 14px; margin-bottom: 12px;
+    }
+    #room-code {
+      font-size: clamp(38px, 9vw, 56px); font-weight: 900; line-height: 1.15;
+      letter-spacing: 0.16em; padding-left: 0.16em; white-space: nowrap;
+      font-variant-numeric: tabular-nums; color: #fff;
+      text-shadow: 0 4px 18px rgba(255, 196, 61, 0.45);
+      user-select: text; -webkit-user-select: text;
+    }
+    #room-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: left; }
+    .room-slot {
+      display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto;
+      grid-template-areas: "dot name talk mute";
+      align-items: center; gap: 10px;
+      min-width: 0; height: 46px; padding: 0 6px 0 14px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px;
+      font-size: 14px;
+    }
+    .room-slot.me { border-color: var(--border); background: rgba(255, 196, 61, 0.08); }
+    .room-slot.empty { opacity: 0.45; border-style: dashed; }
+    .room-slot .room-hp { display: none; }
+    #room-missions {
+      grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+      gap: 8px; margin: 12px 0 14px;
+    }
+    #room-missions .mission-card { padding: 9px 8px; border-radius: 12px; }
+    #room-missions .mission-num { font-size: 10px; }
+    #room-missions .mission-name { font-size: 12px; line-height: 1.3; margin: 2px 0 0; }
+    #room-missions .mission-desc { display: none; }
+    .room-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; }
+    #room-wait { font-size: 14px; font-weight: 700; color: var(--cyan); padding: 8px 4px; }
+    #room-msg {
+      position: sticky; bottom: 0; z-index: 1; pointer-events: none;
+      min-height: 32px; margin: 8px 0 2px; padding: 6px 12px;
+      border-radius: 10px; font-size: 13.5px; font-weight: 700; line-height: 1.45;
+      color: #ffe3a3;
+    }
+    #room-msg:not(:empty) { background: rgba(12, 16, 24, 0.96); }
+
+    .room-dot {
+      grid-area: dot; position: relative; display: block;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: rgba(255,255,255,0.25);
+    }
+    .room-dot::after {
+      content: ""; position: absolute; inset: -4px; border-radius: 50%;
+      border: 2px solid var(--green); opacity: 0;
+    }
+    .room-name {
+      grid-area: name; min-width: 0; font-weight: 700;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .room-hp {
+      grid-area: hp; display: block; height: 5px;
+      background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden;
+    }
+    .room-hp > i {
+      display: block; width: 100%; height: 100%;
+      background: linear-gradient(90deg, #ef233c, #ff4d6d);
+    }
+    .room-talk { grid-area: talk; font-size: 12px; line-height: 1; opacity: 0.6; visibility: hidden; }
+    .room-talk:empty::before { content: "🎤"; }
+    .mic-on .room-talk { visibility: visible; }
+    .room-mute {
+      grid-area: mute; width: 34px; height: 34px;
+      display: flex; align-items: center; justify-content: center;
+      background: none; border: none; border-radius: 9px;
+      color: #fff; font-family: inherit; font-size: 14px; line-height: 1;
+      cursor: pointer; touch-action: manipulation; pointer-events: auto;
+    }
+    .room-mute:hover { background: rgba(255,255,255,0.14); }
+    .room-mute:empty::before { content: "🔊"; }
+    .muted .room-mute:empty::before { content: "🔇"; }
+    .muted .room-mute { background: rgba(239, 35, 60, 0.28); }
+    .muted .room-name { color: var(--muted); }
+    .me .room-mute, .empty .room-mute, .empty .room-talk { display: none; }
+    .talking .room-name { color: var(--green); }
+    .talking .room-talk { opacity: 1; }
+    .talking .room-dot::after { animation: room-talk 0.55s ease-in-out infinite alternate; }
+    @keyframes room-talk {
+      from { opacity: 0.95; transform: scale(1.12); }
+      to { opacity: 0.25; transform: scale(0.85); }
+    }
+    #btn-mic.on, #btn-room-mic.on { border-color: var(--green); background: rgba(6, 214, 160, 0.24); }
+
     /* In-Game HUD */
     #hud {
       position: fixed; inset: 0; pointer-events: none; z-index: 15;
@@ -250,6 +379,41 @@
     .hud-right {
       display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
     }
+    .hud-left {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+    }
+    #room-box { width: 300px; padding: 6px 8px 6px 14px; pointer-events: none; }
+    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    #room-box-code {
+      min-width: 0; font-size: 12px; font-weight: 900; letter-spacing: 1px; color: var(--gold);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #btn-mic {
+      position: relative; flex-shrink: 0; min-width: 34px; height: 30px; padding: 0 6px;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 9px;
+      color: #fff; font-family: inherit; font-size: 14px; font-weight: 700; line-height: 1;
+      cursor: pointer; pointer-events: auto; touch-action: manipulation;
+    }
+    #btn-mic:not(.on)::after {
+      content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 2px;
+      background: var(--red); border-radius: 2px;
+      transform: translate(-50%, -50%) rotate(-45deg);
+    }
+    .room-row {
+      display: grid; grid-template-columns: 12px minmax(0, 1fr) 70px 16px 30px;
+      grid-template-areas: "dot name hp talk mute";
+      align-items: center; column-gap: 8px;
+      height: 30px; font-size: 13px;
+    }
+    .room-row.empty { display: none; }
+    .room-row .room-dot { width: 10px; height: 10px; }
+    .room-row .room-mute { width: 30px; height: 30px; font-size: 13px; }
+    #btn-menu, #modal-tools { display: none; }
+    .menu-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: center; }
+    .menu-main, .menu-tools { display: contents; }
+    .menu-tools > button { order: 1; }
     .score-pill {
       font-size: 15px; font-weight: 900; color: var(--gold);
     }
@@ -365,7 +529,49 @@
       .hud-box { padding: 6px 9px; border-radius: 10px; }
       .bar-wrap { width: 88px; height: 9px; }
       .stat-label { width: 44px; font-size: 10px; }
-      .objectives-box { min-width: 145px; max-width: 195px; font-size: 10.5px; }
+      .hud-top { flex-wrap: nowrap; }
+      .hud-right { flex-flow: row wrap; justify-content: flex-end; align-items: center; gap: 6px; width: 160px; flex-shrink: 0; }
+      #hud-timer-box { order: 3; }
+      .hud-right > .hud-box { height: 44px; padding: 0 10px; line-height: 42px; }
+      .hud-right > .btn-secondary { display: none; }
+      .score-pill, .timer-pill { font-size: 13px; white-space: nowrap; }
+      #btn-menu {
+        display: flex; align-items: center; justify-content: center; width: 48px; padding: 0;
+        border-color: var(--gold); color: var(--gold); cursor: pointer; touch-action: manipulation;
+      }
+      #btn-menu svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+      #btn-menu:active, .tool-btn:active { transform: scale(0.94); }
+      #modal-title { font-size: 21px !important; margin-bottom: 4px !important; }
+      #modal-desc { margin-bottom: 12px !important; }
+      #modal-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 8px; margin-bottom: 12px; }
+      .tool-btn {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        min-width: 0; min-height: 76px; padding: 8px 4px;
+        background: rgba(255, 196, 61, 0.12);
+        border: 1px solid var(--border); border-radius: 14px;
+        color: var(--text); font-family: inherit; cursor: pointer; touch-action: manipulation;
+      }
+      .tool-btn.off { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.16); }
+      .tool-icon { font-size: 22px; line-height: 1.2; }
+      .tool-label { font-size: 12px; font-weight: 800; }
+      .tool-state { font-size: 11px; font-weight: 700; color: var(--gold); }
+      .tool-btn.off .tool-icon { opacity: 0.55; }
+      .tool-btn.off .tool-state { color: var(--muted); }
+      #modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      #modal-actions > button { margin: 0; padding: 13px 8px; font-size: 13.5px; }
+      #modal-actions > .btn-primary, #modal-actions > :only-child, #modal-actions > .btn-primary ~ :last-child:nth-child(even) { grid-column: 1 / -1; }
+      .menu-actions { display: contents; }
+      .menu-tools, .menu-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .menu-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .menu-main {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        position: sticky; bottom: -18px; margin: 0 -16px -18px; padding: 10px 16px 14px;
+        background: linear-gradient(transparent, #10151f 10px);
+      }
+      .menu-actions button { margin: 0; padding: 12px 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .menu-main > button { min-height: 48px; font-size: 13.5px !important; letter-spacing: 0; }
+      .rebar-pill { font-size: 9.5px; padding: 3px 7px; white-space: nowrap; }
+      .objectives-box { flex: 0 1 195px; min-width: 0; max-width: 195px; font-size: 10.5px; }
       .obj-item { font-size: 10.5px; }
       .action-bar {
         left: auto; right: 14px; bottom: 18px; transform: none;
@@ -381,8 +587,74 @@
       .act-pc-lbl { display: none; }
       .act-icon { display: block; width: 28px; height: 28px; }
       .act-mobile-lbl { display: block; font-size: 9.5px; line-height: 1; }
-      #pull-prompt { bottom: 168px; font-size: 12px; padding: 7px 14px; }
+      #pull-prompt, #struggle-wrap { top: auto; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 360px); text-align: center; }
+      #pull-prompt { font-size: 12px; padding: 8px 14px; border-radius: 16px; }
+      #struggle-wrap { min-width: 200px; padding: 9px 12px; }
+      #struggle-lbl { font-size: 11px; margin-bottom: 6px; }
+      #callout { top: auto; bottom: 88px; width: max-content; max-width: 88vw; font-size: 18px; letter-spacing: 1px; }
       .card { padding: 18px 16px; }
+      .hud-left { gap: 6px; }
+      #room-box { width: clamp(200px, calc(100vw - 420px), 280px); padding: 3px 5px; }
+      #room-box-code { font-size: 11px; line-height: 14px; }
+      #room-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
+      .room-row {
+        grid-template-columns: 8px minmax(0, 1fr) auto auto;
+        grid-template-rows: 19px 11px;
+        grid-template-areas: "dot name talk mute" "dot hp hp mute";
+        column-gap: 5px; font-size: 10.5px;
+      }
+      .room-row .room-dot { width: 8px; height: 8px; }
+      .room-row .room-dot::after { inset: -3px; }
+      .room-row .room-name { align-self: end; line-height: 14px; }
+      .room-row .room-hp { align-self: start; height: 3px; margin-top: 2px; }
+      .room-row .room-talk { display: none; font-size: 9px; }
+      .room-row.mic-on .room-talk { display: block; }
+      .room-row .room-mute { font-size: 12px; }
+      #room-title { font-size: 22px; margin-bottom: 10px; }
+      .room-slot { height: 42px; }
+      .room-actions {
+        flex-wrap: nowrap; gap: 8px; position: sticky; bottom: -18px; z-index: 1;
+        margin: 0 -16px; padding: 10px 16px 14px;
+        background: linear-gradient(transparent, #10151f 10px);
+      }
+      .room-actions > * { flex: 1 1 0; min-width: 0; margin: 0; }
+      .room-actions > button { min-height: 48px; padding: 12px 4px; font-size: 13px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .room-actions > #btn-room-mic { flex-grow: 1.35; font-size: 12px; }
+      #room-lobby:not(.hidden) ~ #room-msg { bottom: 56px; }
+    }
+    @media (hover: none) and (pointer: coarse) and (max-height: 356px), (max-width: 820px) and (max-height: 356px) {
+      #room-box { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
+      .room-head, #room-list { display: contents; }
+      #room-box-code, .room-row.me, .room-row.mic-on .room-talk { display: none; }
+      #btn-mic { justify-self: start; }
+    }
+    @media (max-width: 480px) and (orientation: portrait) {
+      .hud-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+      .hud-left { display: contents; }
+      .hud-left > .hud-box:first-child { grid-area: 1 / 1; justify-self: start; }
+      .hud-top .bar-wrap { width: 54px; }
+      .objectives-box { grid-area: 2 / 1; justify-self: start; min-width: 0; }
+      .hud-right { grid-area: 1 / 2 / span 2; width: 156px; }
+      #room-box { grid-area: 3 / 1 / 4 / 3; display: flex; gap: 6px; width: 100%; min-width: 0; }
+      .room-head { flex-direction: column; justify-content: center; gap: 2px; width: 48px; flex-shrink: 0; }
+      #room-box-code { font-size: 10px; letter-spacing: 0; }
+      #room-list { flex: 1; min-width: 0; }
+      #room-slots { grid-template-columns: minmax(0, 1fr); }
+      #pull-prompt, #struggle-wrap { bottom: 178px; max-width: 92vw; }
+      #callout { bottom: 250px; max-width: 92vw; }
+      #modal-tools { display: flex; flex-wrap: wrap; }
+      .tool-btn { flex: 1 1 40%; }
+      .menu-main { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 960px) and (max-height: 430px) {
+      .overlay { padding: 8px; }
+      .card { padding: 12px 16px; max-height: 96dvh; }
+      .menu-main, .room-actions { bottom: -12px; padding: 8px 16px; }
+      .menu-main { margin-bottom: -12px; }
+      #modal-overlay .tricolor-bar { display: none; }
+      #modal-overlay .lang-bar { margin-bottom: 6px; }
+      .tool-btn { min-height: 66px; padding: 5px 4px; }
+      #modal-actions:has(> :nth-child(4)) > button { grid-column: auto !important; }
     }
   </style>
 </head>
@@ -392,18 +664,27 @@
   <!-- HUD -->
   <div id="hud" class="hidden">
     <div class="hud-top">
-      <div class="hud-box">
-        <div class="stat-row">
-          <span class="stat-label" id="hud-hp-lbl">CAN</span>
-          <div class="bar-wrap"><div class="bar-fill bar-hp" id="hud-hp-bar"></div></div>
-          <span id="hud-hp-val" style="font-size:12px;font-weight:800;">100</span>
+      <div class="hud-left">
+        <div class="hud-box">
+          <div class="stat-row">
+            <span class="stat-label" id="hud-hp-lbl">CAN</span>
+            <div class="bar-wrap"><div class="bar-fill bar-hp" id="hud-hp-bar"></div></div>
+            <span id="hud-hp-val" style="font-size:12px;font-weight:800;">100</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label" id="hud-rebar-lbl">ARMATUR</span>
+            <div class="bar-wrap"><div class="bar-fill bar-rebar" id="hud-rebar-bar" style="width:0%"></div></div>
+            <span id="hud-rebar-val" style="font-size:12px;font-weight:800;">0</span>
+          </div>
+          <div class="rebar-pill hidden" id="rebar-active-pill">ARMATUR AKTİV!</div>
         </div>
-        <div class="stat-row">
-          <span class="stat-label" id="hud-rebar-lbl">ARMATUR</span>
-          <div class="bar-wrap"><div class="bar-fill bar-rebar" id="hud-rebar-bar" style="width:0%"></div></div>
-          <span id="hud-rebar-val" style="font-size:12px;font-weight:800;">0</span>
+        <div class="hud-box hidden" id="room-box">
+          <div class="room-head">
+            <span id="room-box-code"></span>
+            <button id="btn-mic">🎤</button>
+          </div>
+          <div id="room-list"></div>
         </div>
-        <div class="rebar-pill hidden" id="rebar-active-pill">ARMATUR AKTİV!</div>
       </div>
 
       <div class="hud-box objectives-box">
@@ -423,6 +704,7 @@
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-music">🎵 MUSİQİ</button>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-fullscreen">⛶ TAM EKRAN</button>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-pause">PAUZA</button>
+        <button class="hud-box" id="btn-menu" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></button>
       </div>
     </div>
 
@@ -505,11 +787,16 @@
         <div id="ui-ctrl-list"></div>
       </div>
 
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:center;">
-        <button class="btn-primary" id="btn-start">OYUNA BAŞLA</button>
-        <button class="btn-secondary" id="btn-sound-menu">🔊 SƏS</button>
-        <button class="btn-secondary" id="btn-music-menu">🎵 MUSİQİ</button>
-        <button class="btn-secondary" id="btn-fullscreen-menu">⛶ TAM EKRAN</button>
+      <div class="menu-actions">
+        <div class="menu-tools">
+          <button class="btn-secondary" id="btn-sound-menu">🔊 SƏS</button>
+          <button class="btn-secondary" id="btn-music-menu">🎵 MUSİQİ</button>
+          <button class="btn-secondary" id="btn-fullscreen-menu">⛶ TAM EKRAN</button>
+        </div>
+        <div class="menu-main">
+          <button class="btn-primary" id="btn-start">OYUNA BAŞLA</button>
+          <button class="btn-secondary" id="btn-room">👥 DOSTLARLA OYNA</button>
+        </div>
       </div>
     </div>
   </div>
@@ -525,14 +812,63 @@
       </div>
       <h2 id="modal-title" style="font-size:28px;font-weight:900;color:var(--gold);margin-bottom:10px;">PAUZA</h2>
       <p id="modal-desc" style="color:var(--muted);font-size:14px;margin-bottom:22px;"></p>
+      <div id="modal-tools" class="hidden">
+        <button class="tool-btn" id="tool-cam" type="button"><span class="tool-icon"></span><span class="tool-label"></span><span class="tool-state"></span></button>
+        <button class="tool-btn" id="tool-sound" type="button"><span class="tool-icon"></span><span class="tool-label"></span><span class="tool-state"></span></button>
+        <button class="tool-btn" id="tool-music" type="button"><span class="tool-icon"></span><span class="tool-label"></span><span class="tool-state"></span></button>
+        <button class="tool-btn" id="tool-full" type="button"><span class="tool-icon"></span><span class="tool-label"></span><span class="tool-state"></span></button>
+      </div>
       <div id="modal-actions"></div>
     </div>
   </div>
 
+  <div id="room-overlay" class="overlay hidden">
+    <div class="card room-card">
+      <div class="tricolor-bar"></div>
+      <div class="lang-bar">
+        <button class="lang-btn active" data-lang="az">AZ</button>
+        <button class="lang-btn" data-lang="tr">TR</button>
+        <button class="lang-btn" data-lang="en">EN</button>
+      </div>
+      <h2 id="room-title">DOSTLARLA OYUN</h2>
+
+      <div id="room-entry">
+        <label class="room-lbl" id="room-name-lbl" for="room-name">ADIN</label>
+        <input class="room-input" id="room-name" type="text" maxlength="14" placeholder="Adını yaz" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" />
+        <button class="btn-primary" id="btn-room-create">OTAQ YARAT</button>
+        <div id="room-or">və ya</div>
+        <div class="room-join">
+          <input class="room-input" id="room-code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6 rəqəmli kod" autocomplete="off" enterkeyhint="go" />
+          <button class="btn-secondary" id="btn-room-join">QOŞUL</button>
+        </div>
+      </div>
+
+      <div id="room-lobby" class="hidden">
+        <div class="room-lbl" id="room-code-lbl">OTAQ KODU</div>
+        <div class="room-code-row">
+          <div id="room-code"></div>
+          <button class="btn-secondary" id="btn-room-share">🔗 LİNKİ GÖNDƏR</button>
+        </div>
+        <div id="room-slots"></div>
+        <div class="mission-grid" id="room-missions"></div>
+        <div class="room-actions">
+          <button class="btn-primary" id="btn-room-start">OYUNA BAŞLA</button>
+          <div id="room-wait" class="hidden">Oyunu otaq sahibi başladacaq</div>
+          <button class="btn-secondary" id="btn-room-mic">🎤 MİKROFON BAĞLI</button>
+        </div>
+      </div>
+
+      <div id="room-msg" role="status" aria-live="polite"></div>
+      <button class="btn-secondary" id="btn-room-back">MENYUYA QAYIT</button>
+    </div>
+  </div>
+
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="i18n.js?v=9"></script>
-  <script src="world.js?v=9"></script>
-  <script src="elmin-model.js?v=9"></script>
-  <script src="game.js?v=9"></script>
+  <script src="i18n.js?v=10"></script>
+  <script src="world.js?v=10"></script>
+  <script src="elmin-model.js?v=10"></script>
+  <script src="net.js?v=10"></script>
+  <script src="coop.js?v=10"></script>
+  <script src="game.js?v=10"></script>
 </body>
 </html>

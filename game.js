@@ -11,13 +11,25 @@
   bgmAudio.loop = true;
   bgmAudio.volume = 0.08;
   let bgmStarted = false;
+  let bgmGain = null;
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   let audioCtx = null;
+  let fxLevel = 1;
+  function atLevel(level, run) {
+    fxLevel = level;
+    try { run(); } finally { fxLevel = 1; }
+  }
   function ensureAudio() {
     if (!audioCtx && AudioCtx) audioCtx = new AudioCtx();
-    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
-    if (!bgmStarted && !isMuted && !isMusicMuted) {
+    if (audioCtx && audioCtx.state !== "running") audioCtx.resume().catch(() => {});
+    if (audioCtx && !bgmGain && bgmAudio.volume > 0.5) {
+      bgmGain = audioCtx.createGain();
+      bgmGain.gain.value = 0.08;
+      audioCtx.createMediaElementSource(bgmAudio).connect(bgmGain);
+      bgmGain.connect(audioCtx.destination);
+    }
+    if ((!bgmStarted || bgmAudio.paused) && !isMuted && !isMusicMuted) {
       bgmStarted = true;
       bgmAudio.play().catch(() => { bgmStarted = false; });
     }
@@ -29,7 +41,7 @@
     osc.type = type;
     osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), audioCtx.currentTime + dur);
-    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.setValueAtTime(vol * fxLevel, audioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
@@ -106,7 +118,7 @@
     const gain = audioCtx.createGain();
     source.buffer = clip.buffer;
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.004);
+    gain.gain.linearRampToValueAtTime(volume * fxLevel, now + 0.004);
     source.connect(gain);
     gain.connect(audioCtx.destination);
     source.start(now, clip.offset);
@@ -126,7 +138,8 @@
   }
   const BEND_GRUNT = 0.28;
   function playFoldSound(asks, delay) {
-    stopFoldSound();
+    const own = fxLevel === 1;
+    if (own) stopFoldSound();
     const clip = clips.neden;
     if (isMuted || !clip || !audioCtx) return;
     const at = audioCtx.currentTime + delay;
@@ -136,14 +149,14 @@
     const gain = audioCtx.createGain();
     source.buffer = clip.buffer;
     gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(1, at + 0.006);
-    gain.gain.setValueAtTime(1, end - 0.06);
+    gain.gain.linearRampToValueAtTime(fxLevel, at + 0.006);
+    gain.gain.setValueAtTime(fxLevel, end - 0.06);
     gain.gain.linearRampToValueAtTime(0, end);
     source.connect(gain);
     gain.connect(audioCtx.destination);
     source.start(at, clip.offset);
     source.stop(end);
-    foldParts.push({ source, gain });
+    if (own) foldParts.push({ source, gain });
   }
 
   let struggleSource = null;
@@ -151,7 +164,8 @@
     if (isMuted || !audioCtx) return;
     const clip = clips.rebar;
     if (!clip) return;
-    if (struggleSource) {
+    const own = fxLevel === 1;
+    if (own && struggleSource) {
       try { struggleSource.stop(); } catch (_) {}
       struggleSource = null;
     }
@@ -164,13 +178,13 @@
     const gain = audioCtx.createGain();
     source.buffer = clip.buffer;
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(1.1, now + 0.015);
-    gain.gain.setValueAtTime(1.1, now + Math.max(0.02, playDur - 0.05));
+    gain.gain.linearRampToValueAtTime(1.1 * fxLevel, now + 0.015);
+    gain.gain.setValueAtTime(1.1 * fxLevel, now + Math.max(0.02, playDur - 0.05));
     gain.gain.linearRampToValueAtTime(0, now + playDur);
     source.connect(gain);
     gain.connect(audioCtx.destination);
     source.start(now, offset, playDur);
-    struggleSource = source;
+    if (own) struggleSource = source;
   }
 
   function playRebarAudio() {
@@ -187,7 +201,7 @@
 
   function playAbiVoice() {
     if (isMuted) return;
-    if (playClip("abi", 0.9)) return;
+    if (playClip("abi", 0.9) || fxLevel < 1) return;
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance("Abi, abi, abi!");
@@ -358,6 +372,8 @@
   const walkVel = { x: 0, z: 0 };
   const camRig = { focus: null, last: new THREE.Vector3(), offset: new THREE.Vector3() };
   let calloutTimer = null;
+  let roomMenu = false;
+  let modalMode = "";
 
   // --- Build Elmin Mehdiyev 3D Character (Sculpted 145 KG Body Matching Reference Photos) ---
   function buildElminModel() {
@@ -904,7 +920,7 @@
     j.group.position.copy(pos);
     worldGroup.add(j.group);
     AbiWorld.solid(pos.x, pos.z, 0.6, 0.6);
-    waterJugs.push({ ...j, pos: pos.clone(), broken: false });
+    waterJugs.push({ ...j, pos: pos.clone(), hits: 0, maxHits: 1, broken: false });
   }
 
   function spawnRebarPickup(pos, thick = false, unbendable = false) {
@@ -912,7 +928,7 @@
     g.position.copy(pos);
     g.rotation.y = pos.x * 0.4;
     worldGroup.add(g);
-    rebarPickups.push({ group: g, pos: pos.clone(), thick, unbendable, collected: false });
+    rebarPickups.push({ group: g, pos: pos.clone(), thick, unbendable, collected: false, used: false, by: -1 });
   }
 
   function spawnHeavyTruck(pos) {
@@ -930,11 +946,11 @@
     return { ...t, startX: pos.x, progress: 0, pulled: false, solid: AbiWorld.solid(pos.x + 0.2, pos.z, 6, 1.95) };
   }
 
-  function spawnDroppedBentRebar(pos, fwd) {
+  function spawnDroppedBentRebar(pos, fwd, yaw = player.root.rotation.y, body = ElminRig) {
     const g = ElminRig.bentRebar(rustyRebarMat);
-    const hand = ElminRig.handPoint(new THREE.Vector3());
+    const hand = body.handPoint(new THREE.Vector3());
     g.position.copy(hand || pos.clone().add(new THREE.Vector3(0, 2.0, 0))).addScaledVector(fwd, 0.35);
-    g.rotation.set(Math.PI / 2, 0, -player.root.rotation.y);
+    g.rotation.set(Math.PI / 2, 0, -yaw);
     worldGroup.add(g);
     droppedRebars.push({
       mesh: g,
@@ -944,8 +960,8 @@
     });
   }
 
-  function spawnDroppedFoldedBundle(pos, fwd) {
-    const g = ElminRig.dropBundle(rustyRebarMat);
+  function spawnDroppedFoldedBundle(pos, fwd, body = ElminRig) {
+    const g = body.dropBundle(rustyRebarMat);
     worldGroup.add(g);
     const right = new THREE.Vector3(fwd.z, 0, -fwd.x), up = new THREE.Vector3(0, 1, 0);
     const lying = new THREE.Matrix4().makeBasis(right.negate(), fwd.clone(), up);
@@ -1103,6 +1119,7 @@
     rebarStruggle = { active: false, progress: 0, target: 0 };
 
     pendingHits = [];
+    roomMenu = false;
     closeUp = 0;
     walkVel.x = walkVel.z = 0;
     camRig.focus = null;
@@ -1110,10 +1127,11 @@
 
     // Spawn Player (Elmin Mehdiyev)
     const model = buildElminModel();
-    model.root.position.set(0, 0, 14);
+    model.root.position.set(coop.spawnX(), 0, 14);
     model.root.rotation.y = Math.PI;
     worldGroup.add(model.root);
     window.ElminRig?.attach(model, fpRig);
+    coop.enter(worldGroup);
     AbiWorld.warmUp(idx, camera);
     fpYaw = Math.PI;
     fpPitch = -0.1;
@@ -1136,7 +1154,15 @@
       attackType: null,
       fingerCd: 0,
       fistCd: 0,
-      walkPhase: 0
+      walkPhase: 0,
+      taps: 0,
+      tapGap: 0,
+      askTimer: 0,
+      hurt: 0,
+      down: 0,
+      downTime: null,
+      safeTimer: 0,
+      pulledAt: -1e9
     };
     syncCameraModeVisuals();
 
@@ -1216,13 +1242,16 @@
     return dir;
   }
 
+  const occupied = () => gameState !== "playing" || roomMenu || rebarStruggle.active || player.rebarAnimTimer > 0 || player.downTime !== null;
+
   function doFingerBurst() {
-    if (gameState !== "playing" || rebarStruggle.active || player.rebarAnimTimer > 0 || player.fingerCd > 0) return;
+    if (occupied() || player.fingerCd > 0) return;
     ensureAudio();
     player.fingerCd = 0.28;
     player.attackTimer = 0.28;
     player.attackType = "finger";
     playAbiVoice();
+    coop.act("finger");
     queueHit(0.1, resolveFinger);
   }
 
@@ -1236,33 +1265,10 @@
     const hitCenter = pPos.clone().addScaledVector(fwd, 2.0);
     const dmg = player.rebarTimer > 0 ? 36 : 20;
 
-    // Pierce & Pop Watermelons (3 finger strikes -> 3 visible holes -> burst!)
-    melons.forEach(m => {
-      if (!m.broken && m.pos.distanceTo(hitCenter) < 2.7) {
-        m.hits++;
-        m.wobble = 0.45;
-        addWatermelonHole(m, pPos, m.hits - 1);
-        const burstOrigin = m.pos.clone().add(new THREE.Vector3(0, 1.42, 0));
-
-        if (m.hits < m.maxHits) {
-          score += 50;
-          sfx.melonPoke();
-          spawnBurst(burstOrigin, 0xef233c, 9, 5);
-          showCallout(`${I18N[currentLang].calloutMelonHit} (${m.hits}/${m.maxHits})`);
-        } else {
-          m.broken = true;
-          m.melonGroup.visible = false;
-          missionProgress.melons++;
-          score += 200;
-          shakeTime = 0.14;
-          sfx.melonPop();
-          spawnBurst(burstOrigin, 0xef233c, 26, 9);
-          spawnBurst(burstOrigin, 0x2b7a2b, 14, 7);
-          spawnBurst(burstOrigin, 0x111111, 8, 6);
-          showCallout(I18N[currentLang].calloutMelonBurst);
-        }
-      }
+    melons.forEach((m, i) => {
+      if (!m.broken && m.pos.distanceTo(hitCenter) < 2.7) strike("melon", i);
     });
+    coop.punch("finger", fwd);
 
     // Hit Enemies
     enemies.forEach(e => {
@@ -1274,13 +1280,14 @@
   }
 
   function doHeavyFist() {
-    if (gameState !== "playing" || rebarStruggle.active || player.rebarAnimTimer > 0 || player.fistCd > 0) return;
+    if (occupied() || player.fistCd > 0) return;
     ensureAudio();
     player.fistCd = 0.65;
     player.attackTimer = 0.58;
     const reach = player.root.position.clone().addScaledVector(getForwardVec(), 2.3);
     const slam = concretes.some(c => !c.broken && c.pos.distanceTo(reach) < 3.0);
     player.attackType = slam ? "groundFist" : "fist";
+    coop.act(player.attackType);
     queueHit(slam ? 0.27 : 0.21, resolveFist);
   }
 
@@ -1288,85 +1295,24 @@
     const pPos = player.root.position;
     const fwd = getForwardVec();
     const hitCenter = pPos.clone().addScaledVector(fwd, 2.3);
-    const dmg = player.rebarTimer > 0 ? 68 : 35;
-
     let hitSomething = false;
     let hitDustTarget = false;
-
-    // Smash Doors (3 punches: first 2 create cracked holes in center, 3rd shatters!)
-    doors.forEach(d => {
-      if (!d.broken && d.pos.distanceTo(hitCenter) < 3.2) {
-        hitSomething = true;
-        hitDustTarget = true;
-        d.hits++;
-        d.wobble = 0.35;
-        const woodCenter = d.pos.clone().add(new THREE.Vector3(0, 2.6, 0));
-
-        if (d.hits < d.maxHits) {
-          addDoorCrackHole(d, d.hits - 1);
-          score += 75;
-          playDoorHitAudio();
-          spawnBurst(woodCenter, 0x7f4f24, 10, 6);
-          showCallout(`${I18N[currentLang].calloutDoorHit} (${d.hits}/${d.maxHits})`);
-        } else {
-          d.broken = true;
-          d.panelGroup.visible = false;
-          d.stubs.visible = true;
-          missionProgress.doors++;
-          score += 300;
-          shakeTime = 0.25;
-          playDoorBreakAudio();
-          spawnBurst(woodCenter, 0x7f4f24, 30, 11);
-          spawnBurst(woodCenter, 0xa47148, 14, 8);
-          showCallout(I18N[currentLang].calloutDoor);
-        }
-      }
+    doors.forEach((d, i) => {
+      if (d.broken || d.pos.distanceTo(hitCenter) >= 3.2) return;
+      hitSomething = hitDustTarget = true;
+      strike("door", i);
     });
-
-    // Smash 19L Water Jugs (1-hit blue water splash, NO stone dust effect!)
-    waterJugs.forEach(j => {
-      if (!j.broken && j.pos.distanceTo(hitCenter) < 2.7) {
-        hitSomething = true;
-        j.broken = true;
-        j.jugParts.forEach(p => { p.visible = false; });
-        missionProgress.jugs = (missionProgress.jugs || 0) + 1;
-        score += 150;
-        shakeTime = 0.08;
-        playDoorBreakAudio();
-        const jugCenter = j.pos.clone().add(new THREE.Vector3(0, 1.35, 0));
-        spawnBurst(jugCenter, 0x2ec4ff, 36, 10);
-        showCallout(I18N[currentLang].calloutJug);
-      }
+    waterJugs.forEach((j, i) => {
+      if (j.broken || j.pos.distanceTo(hitCenter) >= 2.7) return;
+      hitSomething = true;
+      strike("jug", i);
     });
-
-    // Shatter Concrete (2, 3, or 4 punches depending on tier)
-    concretes.forEach(c => {
-      if (!c.broken && c.pos.distanceTo(hitCenter) < 3.0) {
-        hitSomething = true;
-        hitDustTarget = true;
-        c.hits = Math.min(c.maxHits, c.hits + 1);
-        c.wobble = 0.28;
-        const blockCenter = c.pos.clone().add(new THREE.Vector3(0, 0.7, 0));
-
-        if (c.hits < c.maxHits) {
-          addConcreteCracks(c);
-          score += 75;
-          playDoorHitAudio();
-          spawnBurst(blockCenter, 0x8d99ae, 10, 6);
-          showCallout(`${I18N[currentLang].calloutConcreteHit} (${c.hits}/${c.maxHits})`);
-        } else {
-          c.broken = true;
-          c.group.visible = false;
-          missionProgress.concretes++;
-          score += 250 + c.maxHits * 50;
-          shakeTime = 0.24;
-          playDoorBreakAudio();
-          spawnBurst(blockCenter, 0x8d99ae, 28, 10);
-          spawnBurst(blockCenter, 0x5c626d, 12, 8);
-          showCallout(`${I18N[currentLang].calloutConcrete} (${c.maxHits}/${c.maxHits})`);
-        }
-      }
+    concretes.forEach((c, i) => {
+      if (c.broken || c.pos.distanceTo(hitCenter) >= 3.0) return;
+      hitSomething = hitDustTarget = true;
+      strike("concrete", i);
     });
+    if (coop.punch("fist", fwd)) hitSomething = true;
 
     if (hitDustTarget) {
       spawnShockwave(hitCenter, player.rebarTimer > 0 ? 0xffc43d : 0xd90429);
@@ -1376,43 +1322,194 @@
     updateHUD();
   }
 
+  const breakables = { melon: () => melons, door: () => doors, jug: () => waterJugs, concrete: () => concretes };
+
+  function strike(kind, i) {
+    applyStrike(kind, i, player.root.position, 1);
+    coop.struck(kind, i);
+  }
+
+  function applyStrike(kind, i, from, level) {
+    const o = breakables[kind]()[i];
+    if (!o || o.broken) return;
+    const t = I18N[currentLang], own = level === 1;
+    const at = (y) => o.pos.clone().add(new THREE.Vector3(0, y, 0));
+    const fx = (run) => { if (level > 0) atLevel(level, run); };
+    const say = (text) => { if (own || (level > 0 && o.broken)) showCallout(text); };
+    o.hits++;
+    o.broken = o.hits >= o.maxHits;
+    if (kind === "melon") {
+      o.wobble = 0.45;
+      addWatermelonHole(o, from, o.hits - 1);
+      if (!o.broken) {
+        score += 50;
+        fx(() => { sfx.melonPoke(); spawnBurst(at(1.42), 0xef233c, 9, 5); });
+        say(`${t.calloutMelonHit} (${o.hits}/${o.maxHits})`);
+      } else {
+        o.melonGroup.visible = false;
+        missionProgress.melons++;
+        score += 200;
+        if (own) shakeTime = 0.14;
+        fx(() => {
+          sfx.melonPop();
+          spawnBurst(at(1.42), 0xef233c, 26, 9);
+          spawnBurst(at(1.42), 0x2b7a2b, 14, 7);
+          spawnBurst(at(1.42), 0x111111, 8, 6);
+        });
+        say(t.calloutMelonBurst);
+      }
+    } else if (kind === "door") {
+      o.wobble = 0.35;
+      if (!o.broken) {
+        addDoorCrackHole(o, o.hits - 1);
+        score += 75;
+        fx(() => { playDoorHitAudio(); spawnBurst(at(2.6), 0x7f4f24, 10, 6); });
+        say(`${t.calloutDoorHit} (${o.hits}/${o.maxHits})`);
+      } else {
+        o.panelGroup.visible = false;
+        o.stubs.visible = true;
+        missionProgress.doors++;
+        score += 300;
+        if (own) shakeTime = 0.25;
+        fx(() => { playDoorBreakAudio(); spawnBurst(at(2.6), 0x7f4f24, 30, 11); spawnBurst(at(2.6), 0xa47148, 14, 8); });
+        say(t.calloutDoor);
+      }
+    } else if (kind === "jug") {
+      o.jugParts.forEach(p => { p.visible = false; });
+      missionProgress.jugs = (missionProgress.jugs || 0) + 1;
+      score += 150;
+      if (own) shakeTime = 0.08;
+      fx(() => { playDoorBreakAudio(); spawnBurst(at(1.35), 0x2ec4ff, 36, 10); });
+      say(t.calloutJug);
+    } else {
+      o.wobble = 0.28;
+      if (!o.broken) {
+        addConcreteCracks(o);
+        score += 75;
+        fx(() => { playDoorHitAudio(); spawnBurst(at(0.7), 0x8d99ae, 10, 6); });
+        say(`${t.calloutConcreteHit} (${o.hits}/${o.maxHits})`);
+      } else {
+        o.group.visible = false;
+        missionProgress.concretes++;
+        score += 250 + o.maxHits * 50;
+        if (own) shakeTime = 0.24;
+        fx(() => { playDoorBreakAudio(); spawnBurst(at(0.7), 0x8d99ae, 28, 10); spawnBurst(at(0.7), 0x5c626d, 12, 8); });
+        say(`${t.calloutConcrete} (${o.maxHits}/${o.maxHits})`);
+      }
+    }
+  }
+
+  function takePickup(i, mine) {
+    const r = rebarPickups[i];
+    r.collected = true;
+    r.group.visible = false;
+    score += r.thick ? 150 : 100;
+    if (mine) {
+      if (r.thick) {
+        player.thickRebarCharges = Math.min(3, player.thickRebarCharges + 1);
+        player.thickQueue.push(i);
+        showCallout(I18N[currentLang].calloutThickPicked);
+      } else {
+        player.rebarCharges = Math.min(3, player.rebarCharges + 1);
+      }
+      sfx.rebar();
+    }
+    updateHUD();
+  }
+
+  function returnPickup(i) {
+    const r = rebarPickups[i];
+    const held = player.thickQueue.indexOf(i);
+    if (held >= 0) {
+      player.thickQueue.splice(held, 1);
+      player.thickRebarCharges = Math.max(0, player.thickRebarCharges - 1);
+      r.leftAt = performance.now();
+    }
+    r.collected = false;
+    r.by = -1;
+    r.group.visible = true;
+    score -= r.thick ? 150 : 100;
+    updateHUD();
+  }
+
+  function bendDone(i, counts) {
+    const r = rebarPickups[i];
+    if (!r || r.used) return;
+    r.used = true;
+    if (counts) {
+      missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
+      score += 350;
+    }
+    updateHUD();
+  }
+
+  function truckDone() {
+    truckObj.pulled = true;
+    if (towRope) towRope.visible = false;
+    score += 500;
+    sfx.victory();
+    showCallout(I18N[currentLang].calloutTruck);
+    updateHUD();
+  }
+
+  const pullStep = () => selectedMissionIdx === 4 ? 8 : 12;
+
+  function hurtPlayer(dmg, x, z) {
+    if (player.downTime !== null || player.safeTimer > 0) return false;
+    const safe = rebarStruggle.active || player.rebarAnimTimer > 0;
+    player.hp = Math.max(safe ? 1 : 0, player.hp - dmg);
+    player.hurt = 1;
+    if (!safe && dmg > 1) { walkVel.x += x * 5; walkVel.z += z * 5; }
+    shakeTime = Math.max(shakeTime, dmg > 1 ? 0.12 : 0.05);
+    if (player.hp <= 0) {
+      player.downTime = 0;
+      player.attackTimer = 0;
+      player.pullTimer = 0;
+      pendingHits = [];
+    }
+    updateHUD();
+    return player.downTime !== null;
+  }
+
   const REBAR_ANIM_DURATION = 5.9;
   const BUNDLE_SHOW = 1.1;
 
-  function doRebarWrap() {
-    if (gameState !== "playing") return;
-    ensureAudio();
-
-    // If currently struggling with a Thick Rebar, enforce 1s cooldown between [L] clicks (no spam!)
-    if (rebarStruggle.active) {
-      if ((player.rebarTapCd || 0) > 0) return;
-      player.rebarTapCd = 1.0;
-
-      if (rebarStruggle.mode === "foldFail") {
-        if (rebarStruggle.giveUpTimer > 0 || rebarStruggle.showTimer > 0) return;
-        rebarStruggle.attempts++;
-        rebarStruggle.power = 1.0;
-        player.rebarFailPower = 1.0;
-
-        if (rebarStruggle.attempts <= 3) {
-          rebarStruggle.foldTarget = rebarStruggle.attempts * 0.06;
-          if (rebarStruggle.attempts === 3) player.rebarTapCd = 1.95;
-        } else {
-          const step = rebarStruggle.attempts - 3; // 1, 2, 3
-          rebarStruggle.foldTarget = Math.min(1, 0.18 + step * 0.28);
-        }
-        playFoldSound(rebarStruggle.attempts === 3, 0);
-        shakeTime = 0.05;
-        updateHUD();
-        return;
+  function pushRebar(helper) {
+    if (!rebarStruggle.active || player.tapGap > 0 || (helper ? player.askTimer > 0 : player.rebarTapCd > 0)) return false;
+    if (rebarStruggle.mode === "foldFail") {
+      if (rebarStruggle.giveUpTimer > 0 || rebarStruggle.showTimer > 0 || rebarStruggle.attempts >= rebarStruggle.maxAttempts) return false;
+      if (!helper) player.rebarTapCd = 1.0;
+      rebarStruggle.attempts++;
+      rebarStruggle.power = 1.0;
+      player.rebarFailPower = 1.0;
+      if (rebarStruggle.attempts <= 3) {
+        rebarStruggle.foldTarget = rebarStruggle.attempts * 0.06;
+        if (rebarStruggle.attempts === 3) player.rebarTapCd = player.askTimer = 1.95;
+      } else {
+        rebarStruggle.foldTarget = Math.min(1, 0.18 + (rebarStruggle.attempts - 3) * 0.28);
       }
-
+      playFoldSound(rebarStruggle.attempts === 3, 0);
+      shakeTime = 0.05;
+    } else {
+      if (!helper) player.rebarTapCd = 1.0;
       rebarStruggle.target = Math.min(1, rebarStruggle.target + 0.18);
       playRebarSlice(rebarStruggle.progress * 0.88, 0.85);
       shakeTime = 0.04;
-      updateHUD();
+    }
+    player.taps++;
+    player.tapGap = 0.32;
+    updateHUD();
+    return true;
+  }
+
+  function doRebarWrap() {
+    if (gameState !== "playing" || roomMenu || player.downTime !== null) return;
+    ensureAudio();
+    if (rebarStruggle.active) {
+      pushRebar(false);
       return;
     }
+    if (coop.help()) return;
 
     if (player.rebarAnimTimer > 0) return;
     if (player.thickRebarCharges <= 0 && player.rebarCharges <= 0) {
@@ -1424,20 +1521,24 @@
     if (isThick) {
       player.thickRebarCharges--;
       player.rebarTapCd = 1.0;
-      const isUnbendable = player.thickQueue.length ? player.thickQueue.shift() : false;
+      const pickup = player.thickQueue.length ? player.thickQueue.shift() : -1;
+      const isUnbendable = pickup >= 0 && rebarPickups[pickup].unbendable;
+      player.taps++;
+      player.tapGap = 0.32;
+      player.askTimer = 0;
       if (isUnbendable) {
-        rebarStruggle = { active: true, mode: "foldFail", attempts: 1, maxAttempts: 6, power: 1.0, foldProg: 0.04, foldVel: 0, foldTarget: 0.06, showTimer: 0, giveUpTimer: 0 };
+        rebarStruggle = { active: true, mode: "foldFail", pickup, attempts: 1, maxAttempts: 6, power: 1.0, foldProg: 0.04, foldVel: 0, foldTarget: 0.06, showTimer: 0, giveUpTimer: 0 };
         player.rebarFailMode = true;
         player.rebarFailPower = 1.0;
         player.rebarFailProgress = 0.04;
         player.rebarFailDropped = false;
         player.rebarFailShow = 0;
         player.rebarTimer = 0;
-        player.rebarTapCd = 1.35;
+        player.rebarTapCd = player.askTimer = 1.35;
         playFoldSound(false, 0.35);
         showCallout(I18N[currentLang].foldFailPrompt);
       } else {
-        rebarStruggle = { active: true, mode: "bend", progress: 0.12, target: 0.22 };
+        rebarStruggle = { active: true, mode: "bend", pickup, progress: 0.12, target: 0.22 };
         player.rebarAnimTimer = REBAR_ANIM_DURATION * 0.88;
         player.rebarDropped = false;
         player.rebarTimer = 0;
@@ -1450,6 +1551,7 @@
       player.rebarDropped = false;
       player.rebarTimer = 10.0 + REBAR_ANIM_DURATION;
       missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
+      coop.act("wrap");
       playRebarAudio();
       spawnShockwave(player.root.position, 0xb55428);
       showCallout(I18N[currentLang].calloutRebar);
@@ -1469,15 +1571,15 @@
   }
 
   function doPullAction() {
-    if (gameState !== "playing" || rebarStruggle.active || !truckObj || truckObj.progress >= 100) return;
-    if (player.rebarAnimTimer > 0 || player.pullTimer > 0.15) return;
+    if (occupied() || !truckObj || truckObj.progress >= 100 || player.pullTimer > 0.15) return;
     if (player.root.position.distanceTo(truckObj.group.position) < 7.5) {
       ensureAudio();
       const hook = truckObj.group.position.clone().add(truckObj.hook);
       if (cameraMode === "3p") player.root.rotation.y = Math.atan2(hook.x - player.root.position.x, hook.z - player.root.position.z);
       player.pullTimer = 0.6;
-      const pullStep = selectedMissionIdx === 4 ? 8 : 12;
-      truckObj.progress = Math.min(100, truckObj.progress + pullStep);
+      truckObj.progress = Math.min(100, truckObj.progress + pullStep());
+      player.pulledAt = performance.now();
+      coop.pulled();
       sfx.pull();
       shakeTime = 0.08;
       updateHUD();
@@ -1505,7 +1607,7 @@
 
   // --- Check Mission Victory ---
   function checkVictory() {
-    if (gameState !== "playing") return;
+    if (gameState !== "playing" || coop.guest) return;
     let won = false;
     if (selectedMissionIdx === 0) {
       won = missionProgress.melons >= missionProgress.melonsTotal &&
@@ -1527,11 +1629,15 @@
         missionProgress.concretes >= missionProgress.concretesTotal &&
         truckObj && truckObj.pulled;
     }
-    if (won) {
-      gameState = "victory";
-      sfx.victory();
-      openModal("victory");
-    }
+    if (won) endMission("victory");
+  }
+
+  function endMission(how) {
+    gameState = how;
+    roomMenu = false;
+    if (how === "victory") sfx.victory();
+    coop.ended(how);
+    openModal(how);
   }
 
   function syncCameraModeVisuals() {
@@ -1552,6 +1658,7 @@
     }
     syncCameraModeVisuals();
     showCallout(cameraMode === "1p" ? I18N[currentLang].calloutCam1p : I18N[currentLang].calloutCam3p);
+    updateToolLabels();
     updateHUD();
   }
 
@@ -1562,7 +1669,7 @@
     if (k === "escape" && (gameState === "playing" || gameState === "paused")) {
       togglePause();
     }
-    if (gameState !== "playing") return;
+    if (gameState !== "playing" || roomMenu) return;
     if (k === "v") toggleCameraMode();
     if (k === "e" || k === "1" || k === "j") doFingerBurst();
     if (k === "2" || k === "k" || k === " ") { e.preventDefault(); doHeavyFist(); }
@@ -1570,6 +1677,7 @@
     if (k === "q") doPullAction();
   });
   window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener("blur", () => { Object.keys(keys).forEach(k => { keys[k] = false; }); });
 
   window.addEventListener("mousemove", (e) => {
     if (gameState === "playing" && cameraMode === "1p" && document.pointerLockElement === canvas) {
@@ -1670,6 +1778,30 @@
     }
   }
 
+  const canFullscreen = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+
+  function enterFullscreen() {
+    if (window.matchMedia("(pointer: coarse)").matches && !document.fullscreenElement && !document.webkitFullscreenElement) toggleFullscreen();
+  }
+
+  function updateToolLabels() {
+    const t = I18N[currentLang];
+    const full = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    const set = (id, icon, label, state, on) => {
+      const el = document.getElementById(id);
+      el.querySelector(".tool-icon").textContent = icon;
+      el.querySelector(".tool-label").textContent = label;
+      el.querySelector(".tool-state").textContent = state;
+      el.classList.toggle("off", !on);
+    };
+    set("tool-cam", "🎥", t.toolCam, cameraMode === "1p" ? t.toolCam1p : t.toolCam3p, true);
+    set("tool-sound", isMuted ? "🔇" : "🔊", t.toolSound, isMuted ? t.toolOff : t.toolOn, !isMuted);
+    set("tool-music", "🎵", t.toolMusic, isMuted || isMusicMuted ? t.toolOff : t.toolOn, !isMuted && !isMusicMuted);
+    set("tool-full", "⛶", t.toolFull, full ? t.toolOn : t.toolOff, full);
+    document.getElementById("tool-full").classList.toggle("hidden", !canFullscreen);
+    document.getElementById("btn-menu").setAttribute("aria-label", t.toolMenu);
+  }
+
   function updateFullscreenLabels() {
     const t = I18N[currentLang];
     const isFull = !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -1678,6 +1810,7 @@
     const b2 = document.getElementById("btn-fullscreen-menu");
     if (b1) b1.textContent = lbl;
     if (b2) b2.textContent = lbl;
+    updateToolLabels();
   }
   document.addEventListener("fullscreenchange", updateFullscreenLabels);
   document.addEventListener("webkitfullscreenchange", updateFullscreenLabels);
@@ -1696,16 +1829,11 @@
     if (s2) s2.textContent = lbl;
     if (m1) m1.textContent = mLbl;
     if (m2) m2.textContent = mLbl;
+    updateToolLabels();
   }
   function syncBgmState() {
-    if (isMuted || isMusicMuted) {
-      bgmAudio.pause();
-    } else if (bgmStarted) {
-      bgmAudio.play().catch(() => {});
-    } else {
-      bgmStarted = true;
-      bgmAudio.play().catch(() => { bgmStarted = false; });
-    }
+    if (isMuted || isMusicMuted) bgmAudio.pause();
+    else ensureAudio();
   }
   function toggleSound() {
     isMuted = !isMuted;
@@ -1736,8 +1864,19 @@
   bindActionBtn("act-pull", doPullAction);
   document.getElementById("btn-cam").addEventListener("click", toggleCameraMode);
   document.getElementById("btn-pause").addEventListener("click", togglePause);
+  document.getElementById("btn-menu").addEventListener("click", togglePause);
+  document.getElementById("tool-cam").addEventListener("click", toggleCameraMode);
+  document.getElementById("tool-sound").addEventListener("click", toggleSound);
+  document.getElementById("tool-music").addEventListener("click", toggleMusic);
+  document.getElementById("tool-full").addEventListener("click", toggleFullscreen);
 
   function togglePause() {
+    if (coop.active && gameState === "playing") {
+      roomMenu = !roomMenu;
+      if (roomMenu) openModal("paused");
+      else document.getElementById("modal-overlay").classList.add("hidden");
+      return;
+    }
     if (gameState === "playing") {
       gameState = "paused";
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -1764,6 +1903,7 @@
       <div>• ${t.ctrlRebar}</div>
       <div>• ${t.ctrlPull}</div>
       <div>• ${t.ctrlCam}</div>
+      <div>• ${t.ctrlRoom}</div>
     `;
 
     const grid = document.getElementById("mission-grid");
@@ -1789,7 +1929,9 @@
 
     updateFullscreenLabels();
     updateSoundLabels();
+    coop.render();
     if (player) updateHUD();
+    if (!document.getElementById("modal-overlay").classList.contains("hidden")) openModal(modalMode);
   }
 
   document.querySelectorAll(".lang-btn").forEach(btn => {
@@ -1801,20 +1943,21 @@
 
   document.getElementById("btn-start").addEventListener("click", () => {
     ensureAudio();
-    if (window.matchMedia("(pointer: coarse)").matches && !document.fullscreenElement) {
-      const docEl = document.documentElement;
-      if (docEl.requestFullscreen) docEl.requestFullscreen().catch(() => { });
-      else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
-    }
-    document.getElementById("menu-overlay").classList.add("hidden");
-    document.getElementById("hud").classList.remove("hidden");
-    score = 0;
-    gameState = "playing";
-    loadMission(selectedMissionIdx);
+    enterFullscreen();
+    beginMission(selectedMissionIdx, 0);
   });
+
+  function beginMission(idx, points) {
+    ["menu-overlay", "modal-overlay"].forEach(id => document.getElementById(id).classList.add("hidden"));
+    document.getElementById("hud").classList.remove("hidden");
+    score = points;
+    gameState = "playing";
+    loadMission(idx);
+  }
 
   function openModal(mode) {
     const t = I18N[currentLang];
+    modalMode = mode;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     syncCameraModeVisuals();
     const overlay = document.getElementById("modal-overlay");
@@ -1823,7 +1966,9 @@
     const actionsEl = document.getElementById("modal-actions");
     overlay.classList.remove("hidden");
     actionsEl.innerHTML = "";
+    document.getElementById("modal-tools").classList.toggle("hidden", mode !== "paused");
 
+    if (coop.modal(mode, titleEl, descEl, addModalBtn)) return;
     if (mode === "paused") {
       titleEl.textContent = t.pausedTitle;
       descEl.textContent = `${t.scoreLabel}: ${score}`;
@@ -1887,6 +2032,11 @@
   }
 
   // --- Main Loop ---
+  const DOWN_TIME = 3, RISE_TIME = 0.9, FALL_TIME = 0.55;
+  function lying(t) {
+    const k = t < DOWN_TIME ? Math.min(1, t / FALL_TIME) : Math.max(0, 1 - (t - DOWN_TIME) / RISE_TIME);
+    return t < DOWN_TIME ? k * k : k * k * (3 - 2 * k);
+  }
   let lastTime = performance.now();
   function animate(now) {
     requestAnimationFrame(animate);
@@ -1898,13 +2048,29 @@
       player.fingerCd = Math.max(0, player.fingerCd - dt);
       player.fistCd = Math.max(0, player.fistCd - dt);
       player.rebarTapCd = Math.max(0, (player.rebarTapCd || 0) - dt);
+      player.tapGap = Math.max(0, player.tapGap - dt);
+      player.askTimer = Math.max(0, player.askTimer - dt);
+      player.safeTimer = Math.max(0, player.safeTimer - dt);
+      player.hurt = Math.max(0, player.hurt - dt * 3.2);
+      if (player.downTime !== null) {
+        player.downTime += dt;
+        player.down = lying(player.downTime);
+        if (player.downTime >= DOWN_TIME && player.hp <= 0) {
+          player.hp = player.maxHp;
+          updateHUD();
+        }
+        if (player.downTime >= DOWN_TIME + RISE_TIME) {
+          player.downTime = null;
+          player.down = 0;
+          player.safeTimer = 1.5;
+        }
+      }
       if (missionTimer !== null) {
         const prevSec = Math.ceil(missionTimer);
         missionTimer = Math.max(0, missionTimer - dt);
         if (Math.ceil(missionTimer) !== prevSec) updateHUD();
-        if (missionTimer <= 0) {
-          gameState = "gameover";
-          openModal("gameover");
+        if (missionTimer <= 0 && !coop.guest) {
+          endMission("gameover");
           return;
         }
       }
@@ -1940,6 +2106,8 @@
             document.getElementById("struggle-fill").style.width = Math.min(100, rebarStruggle.foldProg * 100) + "%";
             if (rebarStruggle.attempts >= rebarStruggle.maxAttempts && rebarStruggle.foldProg >= 0.985) {
               rebarStruggle.showTimer = BUNDLE_SHOW;
+              bendDone(rebarStruggle.pickup, false);
+              coop.bent(rebarStruggle.pickup, false);
               sfx.rebar();
               showCallout(I18N[currentLang].calloutUnbendable);
             }
@@ -1953,8 +2121,8 @@
             rebarStruggle.active = false;
             player.rebarAnimTimer = REBAR_ANIM_DURATION * 0.12;
             player.rebarTimer = 20.0;
-            missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
-            score += 350;
+            bendDone(rebarStruggle.pickup, true);
+            coop.bent(rebarStruggle.pickup, true);
             playRebarSlice(0.86, 1.0);
             spawnShockwave(player.root.position, 0xffc43d);
             showCallout(I18N[currentLang].calloutThickRebar);
@@ -1984,7 +2152,7 @@
       let mx = 0, mz = 0;
       let moving = false;
       const hasJoy = Math.hypot(joyVec.x, joyVec.y) > 0.12;
-      if (rebarStruggle.active) {
+      if (rebarStruggle.active || roomMenu || player.downTime !== null) {
         // Lock movement while thick rebar is half-bent on the arm
         mx = 0; mz = 0; moving = false;
       } else if (cameraMode === "1p") {
@@ -2041,6 +2209,7 @@
         player.leftLeg.rotation.x *= 0.85;
         player.rightLeg.rotation.x *= 0.85;
       }
+      coop.separate(player.root.position, dt);
 
       // Arm attack / rebar bend / walk animations (3P + 1P)
       if (player.rebarAnimTimer > 0) {
@@ -2252,24 +2421,12 @@
       });
 
       // Rebar Pickup collision (normal + thick hard-to-bend rebar)
-      rebarPickups.forEach(r => {
-        if (!r.collected) {
-          r.group.userData.ring.material.opacity = (r.thick ? 0.55 : 0.35) + Math.sin(now * (r.thick ? 0.008 : 0.004)) * 0.22;
-          if (r.pos.distanceTo(player.root.position) < 2.0) {
-            r.collected = true;
-            r.group.visible = false;
-            if (r.thick) {
-              player.thickRebarCharges = Math.min(3, player.thickRebarCharges + 1);
-              player.thickQueue.push(!!r.unbendable);
-              score += 150;
-              showCallout(I18N[currentLang].calloutThickPicked);
-            } else {
-              player.rebarCharges = Math.min(3, player.rebarCharges + 1);
-              score += 100;
-            }
-            sfx.rebar();
-            updateHUD();
-          }
+      rebarPickups.forEach((r, i) => {
+        if (r.collected) return;
+        r.group.userData.ring.material.opacity = (r.thick ? 0.55 : 0.35) + Math.sin(now * (r.thick ? 0.008 : 0.004)) * 0.22;
+        if (r.pos.distanceTo(player.root.position) < 2.0 && player.downTime === null) {
+          if (coop.active) coop.want(i);
+          else takePickup(i, true);
         }
       });
 
@@ -2280,19 +2437,14 @@
         truckObj.group.position.x += step;
         truckObj.solid.x += step;
         if (Math.abs(step) > 0.002 && player.root.position.distanceTo(truckObj.group.position) < 9) {
-          player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + step, -23, 23);
-          player.walkPhase += Math.abs(step) * 1.4;
+          if (!coop.active || now - player.pulledAt < 1500) {
+            player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + step, -23, 23);
+            player.walkPhase += Math.abs(step) * 1.4;
+          }
           AbiWorld.collide(player.root.position);
         }
         truckObj.wheels.forEach(w => { w.rotation.z -= step / 0.85; });
-        if (truckObj.progress >= 100 && truckObj.group.position.x - goal < 0.2) {
-          truckObj.pulled = true;
-          if (towRope) towRope.visible = false;
-          score += 500;
-          sfx.victory();
-          showCallout(I18N[currentLang].calloutTruck);
-          updateHUD();
-        }
+        if (truckObj.progress >= 100 && truckObj.group.position.x - goal < 0.2) truckDone();
       }
       if (truckObj && !truckObj.pulled) {
         const dist = player.root.position.distanceTo(truckObj.group.position);
@@ -2314,6 +2466,11 @@
         }
       } else {
         document.getElementById("pull-prompt").classList.add("hidden");
+      }
+      if (coop.canHelp()) {
+        const prompt = document.getElementById("pull-prompt");
+        prompt.textContent = I18N[currentLang].room.helpPrompt;
+        prompt.classList.remove("hidden");
       }
 
       // Enemies AI
@@ -2400,7 +2557,7 @@
         camera.rotation.order = "YXZ";
         camera.position.set(
           player.root.position.x + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
-          3.65 + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
+          3.65 - 2.75 * player.down + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
           player.root.position.z
         );
         if (shakeTime > 0) shakeTime -= dt;
@@ -2453,9 +2610,39 @@
     }
 
     window.ElminRig?.update(player, now);
-    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.rebarFailMode || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
+    coop.update(dt, now);
+    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (coop.moving || player.hurt > 0 || player.downTime !== null || player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.rebarFailMode || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
     renderer.render(scene, camera);
   }
+
+  const coop = window.AbiCoop({
+    camera, keys, breakables, material: rustyRebarMat,
+    text: () => I18N[currentLang],
+    get player() { return player; },
+    get state() { return gameState; },
+    get mission() { return selectedMissionIdx; },
+    get struggle() { return rebarStruggle; },
+    get pickups() { return rebarPickups; },
+    get truck() { return truckObj; },
+    get progress() { return missionProgress; },
+    get score() { return score; },
+    set score(v) { score = v; },
+    get timer() { return missionTimer; },
+    set timer(v) { missionTimer = v; },
+    get menuOpen() { return roomMenu; },
+    showCallout, updateHUD, ensureAudio, enterFullscreen, atLevel, applyStrike, takePickup, returnPickup, bendDone, pullStep, truckDone,
+    hurtPlayer, pushRebar, checkVictory, beginMission, endMission, returnToMenu, togglePause,
+    free: () => !occupied(),
+    selectMission(i) { selectedMissionIdx = i; applyTranslations(); },
+    sounds: {
+      abi: playAbiVoice, hit: playDoorHitAudio, wrap: playRebarAudio, slice: playRebarSlice, fold: playFoldSound,
+      rebar: () => sfx.rebar(), pull: () => sfx.pull()
+    },
+    dust: (pos) => spawnShockwave(pos, 0xb55428),
+    dropBent: spawnDroppedBentRebar,
+    dropBundle: spawnDroppedFoldedBundle,
+    is1p: () => cameraMode === "1p"
+  });
 
   // Init
   applyTranslations();
