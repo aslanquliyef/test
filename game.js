@@ -2013,12 +2013,8 @@
   }
   window.addEventListener("pointerup", firstTouch, true);
 
-  function askToTurn() {
-    if (!isTouch()) return;
-    setTimeout(() => {
-      if (gameState === "playing" && window.innerHeight > window.innerWidth) showCallout(I18N[currentLang].turnPhone);
-    }, 1200);
-  }
+  const upright = window.matchMedia("(pointer: coarse) and (orientation: portrait)");
+  document.getElementById("turn").addEventListener("click", enterFullscreen);
 
   function updateToolLabels() {
     const t = I18N[currentLang];
@@ -2172,6 +2168,8 @@
       grid.appendChild(card);
     });
     document.getElementById("loading-text").textContent = t.loadingCity;
+    document.getElementById("turn-title").textContent = t.turnPhone;
+    document.getElementById("turn-hint").textContent = t.turnHint;
 
     document.querySelectorAll(".lang-btn").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.lang === currentLang);
@@ -2235,7 +2233,6 @@
     score = points;
     gameState = "playing";
     loadMission(idx);
-    askToTurn();
   }
 
   function openModal(mode) {
@@ -2355,7 +2352,7 @@
   let lastTime = performance.now();
   function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    const dt = upright.matches && gameState === "playing" && !coop.active ? 0 : Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 
     if (gameState === "playing" && player) {
