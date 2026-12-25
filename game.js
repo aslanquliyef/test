@@ -95,7 +95,7 @@
   loadClip("doorHit", ["door_hit.mp3"], 0.8);
   loadClip("doorBreak", ["door_break.mp3"], 0.8);
   loadClip("rebar", ["rebar.mp3"]);
-  loadClip("strain", ["strain.mp3"]);
+  loadClip("strain", ["strain.mp3"], 0.4);
   loadClip("neden", ["neden.mp3"], 0.25);
 
   function playClip(name, volume) {
@@ -112,6 +112,42 @@
     gain.connect(audioCtx.destination);
     source.start(now, clip.offset);
     return true;
+  }
+
+  let foldParts = [];
+  function stopFoldSound() {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    foldParts.forEach(({ source, gain }) => {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(0, now, 0.012);
+      try { source.stop(now + 0.06); } catch (_) { }
+    });
+    foldParts = [];
+  }
+  function playFoldPart(name, delay, length, volume) {
+    const clip = clips[name];
+    if (isMuted || !clip || !audioCtx) return;
+    const at = audioCtx.currentTime + delay;
+    const end = at + Math.min(length, clip.buffer.duration - clip.offset);
+    const source = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    source.buffer = clip.buffer;
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(volume, at + 0.006);
+    gain.gain.setValueAtTime(volume, end - 0.05);
+    gain.gain.linearRampToValueAtTime(0, end);
+    source.connect(gain);
+    gain.connect(audioCtx.destination);
+    source.start(at, clip.offset);
+    source.stop(end);
+    foldParts.push({ source, gain });
+  }
+  // One failed try: a short grunt, then "Abi, neden?"
+  function playFailedFold(delay) {
+    stopFoldSound();
+    playFoldPart("strain", delay, 0.28, 0.9);
+    playFoldPart("neden", delay + 0.26, 9, 1);
   }
 
   let struggleSource = null;
@@ -913,17 +949,16 @@
   }
 
   function spawnDroppedFoldedBundle(pos, fwd) {
-    const g = ElminRig.foldedBundle(rustyRebarMat);
-    const hand = ElminRig.handPoint(new THREE.Vector3());
-    g.position.copy(hand || pos.clone().add(new THREE.Vector3(0, 2.0, 0))).addScaledVector(fwd, 0.45);
-    g.rotation.set(0, -player.root.rotation.y, 0);
+    const g = ElminRig.dropBundle(rustyRebarMat);
     worldGroup.add(g);
+    const right = new THREE.Vector3(fwd.z, 0, -fwd.x), up = new THREE.Vector3(0, 1, 0);
+    const lying = new THREE.Matrix4().makeBasis(right.negate(), fwd.clone(), up);
     droppedRebars.push({
       mesh: g,
-      vel: new THREE.Vector3(fwd.x * 2.4, 1.1, fwd.z * 2.4),
-      rotVel: (Math.random() - 0.5) * 3,
+      vel: new THREE.Vector3(fwd.x * 2.4, -1.2, fwd.z * 2.4),
+      rotVel: 0,
       landed: false,
-      flat: true
+      lying: new THREE.Quaternion().setFromRotationMatrix(lying)
     });
   }
 
@@ -1097,6 +1132,7 @@
       rebarFailPower: 0,
       rebarFailProgress: 0,
       rebarFailDropped: false,
+      rebarFailShow: 0,
       rebarTapCd: 0,
       rebarTimer: 0,
       rebarAnimTimer: 0,
@@ -1144,10 +1180,11 @@
         concretes: 0, concretesTotal: 3
       };
     } else if (idx === 3) {
-      // MISSION 4: Pehlevan Arena (90s Timed Show: Melons + Jugs + 1 Unbendable + 1 Bendable Thick Rebar + 3-Hit Concrete)
+      // MISSION 4: Pehlevan Arena (90s Timed Show: Melons + Jugs + 1 Unbendable + 2 Bendable Thick Rebars + 3-Hit Concrete)
       [[-7, 6], [7, 6], [-8, -5], [8, -5]].forEach(([x, z]) => spawnWatermelon(new THREE.Vector3(x, 0, z)));
       [[-4, 8], [4, 8], [-4, -1], [4, -1]].forEach(([x, z]) => spawnWaterJug(new THREE.Vector3(x, 0, z)));
       spawnRebarPickup(new THREE.Vector3(0, 0, 8), true, true);
+      spawnRebarPickup(new THREE.Vector3(-8, 0, 2), true, false);
       spawnRebarPickup(new THREE.Vector3(0, 0, -9), true, false);
       spawnConcrete(new THREE.Vector3(-6, 0, -10), 3);
       spawnConcrete(new THREE.Vector3(0, 0, -12), 3);
@@ -1344,6 +1381,7 @@
   }
 
   const REBAR_ANIM_DURATION = 5.9;
+  const BUNDLE_SHOW = 1.1;
 
   function doRebarWrap() {
     if (gameState !== "playing") return;
@@ -1355,21 +1393,21 @@
       player.rebarTapCd = 1.0;
 
       if (rebarStruggle.mode === "foldFail") {
-        if (rebarStruggle.giveUpTimer > 0) return;
+        if (rebarStruggle.giveUpTimer > 0 || rebarStruggle.showTimer > 0) return;
         rebarStruggle.attempts++;
         rebarStruggle.power = 1.0;
         player.rebarFailPower = 1.0;
 
         if (rebarStruggle.attempts <= 3) {
-          // First 3 attempts: resists folding, plays "Abi? Neden?"
+          // First 3 attempts: the bundle only flexes and he asks "Abi, neden?"
           rebarStruggle.foldTarget = rebarStruggle.attempts * 0.06;
-          if (rebarStruggle.attempts === 2) playClip("neden", 1.0);
-          else playClip("strain", 0.9);
+          playFailedFold(0);
         } else {
           // Attempts 4-6: overpowers and folds the 5-rebar bundle in half with rebar.mp3!
           const step = rebarStruggle.attempts - 3; // 1, 2, 3
           rebarStruggle.foldTarget = Math.min(1, 0.18 + step * 0.28);
-          playRebarSlice((step - 1) * 0.28, 0.95);
+          stopFoldSound();
+          playRebarSlice([0, 0.372, 0.538][Math.min(step, 3) - 1], 0.95);
         }
         shakeTime = 0.05;
         updateHUD();
@@ -1395,13 +1433,15 @@
       player.rebarTapCd = 1.0;
       const isUnbendable = player.thickQueue.length ? player.thickQueue.shift() : false;
       if (isUnbendable) {
-        rebarStruggle = { active: true, mode: "foldFail", attempts: 1, maxAttempts: 6, power: 1.0, foldProg: 0.04, foldTarget: 0.06, giveUpTimer: 0 };
+        rebarStruggle = { active: true, mode: "foldFail", attempts: 1, maxAttempts: 6, power: 1.0, foldProg: 0.04, foldVel: 0, foldTarget: 0.06, showTimer: 0, giveUpTimer: 0 };
         player.rebarFailMode = true;
         player.rebarFailPower = 1.0;
         player.rebarFailProgress = 0.04;
         player.rebarFailDropped = false;
+        player.rebarFailShow = 0;
         player.rebarTimer = 0;
-        playClip("neden", 1.0);
+        player.rebarTapCd = 1.35;
+        playFailedFold(0.35);
         showCallout(I18N[currentLang].foldFailPrompt);
       } else {
         rebarStruggle = { active: true, mode: "bend", progress: 0.12, target: 0.22 };
@@ -1886,20 +1926,28 @@
               player.rebarFailMode = false;
               player.rebarFailPower = 0;
               player.rebarFailProgress = 0;
+              player.rebarFailShow = 0;
               updateHUD();
+            }
+          } else if (rebarStruggle.showTimer > 0) {
+            rebarStruggle.showTimer -= dt;
+            player.rebarFailShow = 1 - Math.max(0, rebarStruggle.showTimer) / BUNDLE_SHOW;
+            if (rebarStruggle.showTimer <= 0) {
+              rebarStruggle.giveUpTimer = 0.6;
+              player.rebarFailDropped = true;
+              spawnDroppedFoldedBundle(player.root.position, getForwardVec());
             }
           } else {
             // Smoothly fold the 5-rebar bundle over 5-6 attempts (1s cooldown between L taps)
             rebarStruggle.power = Math.max(0.1, rebarStruggle.power - dt * 1.3);
-            rebarStruggle.foldProg += (rebarStruggle.foldTarget - rebarStruggle.foldProg) * (1 - Math.exp(-dt * 5.5));
+            rebarStruggle.foldVel += ((rebarStruggle.foldTarget - rebarStruggle.foldProg) * 42 - rebarStruggle.foldVel * 13) * dt;
+            rebarStruggle.foldProg += rebarStruggle.foldVel * dt;
             player.rebarFailPower = rebarStruggle.power;
             player.rebarFailProgress = rebarStruggle.foldProg;
             document.getElementById("struggle-fill").style.width = Math.min(100, rebarStruggle.foldProg * 100) + "%";
-            if (rebarStruggle.attempts >= rebarStruggle.maxAttempts && rebarStruggle.foldProg >= 0.96) {
-              rebarStruggle.giveUpTimer = 1.25;
-              player.rebarFailDropped = true;
+            if (rebarStruggle.attempts >= rebarStruggle.maxAttempts && rebarStruggle.foldProg >= 0.985) {
+              rebarStruggle.showTimer = BUNDLE_SHOW;
               sfx.rebar();
-              spawnDroppedFoldedBundle(player.root.position, getForwardVec());
               showCallout(I18N[currentLang].calloutUnbendable);
             }
           }
@@ -2311,9 +2359,11 @@
         if (dr.landed) return;
         dr.vel.y -= 18 * dt;
         dr.mesh.position.addScaledVector(dr.vel, dt);
-        dr.mesh.rotation.z += dr.rotVel * dt;
-        if (dr.mesh.position.y <= 0.18) {
-          dr.mesh.position.y = 0.18;
+        if (dr.lying) dr.mesh.quaternion.slerp(dr.lying, 1 - Math.exp(-dt * 8));
+        else dr.mesh.rotation.z += dr.rotVel * dt;
+        const floor = dr.lying ? 0.1 : 0.18;
+        if (dr.mesh.position.y <= floor) {
+          dr.mesh.position.y = floor;
           if (Math.abs(dr.vel.y) > 2.2) {
             dr.vel.y = -dr.vel.y * 0.32;
             dr.vel.x *= 0.5;
@@ -2321,7 +2371,8 @@
             sfx.rebar();
           } else {
             dr.landed = true;
-            dr.mesh.rotation.set(0, dr.mesh.rotation.y, dr.flat ? 0 : Math.PI / 2);
+            if (dr.lying) dr.mesh.quaternion.copy(dr.lying);
+            else dr.mesh.rotation.set(0, dr.mesh.rotation.y, dr.flat ? 0 : Math.PI / 2);
           }
         }
       });
@@ -2365,8 +2416,9 @@
         camera.rotation.z = 0;
       } else {
         camera.rotation.order = "XYZ";
-        closeUp += ((player.rebarAnimTimer > 0.35 ? 1 : 0) - closeUp) * (1 - Math.exp(-dt * 3));
-        if (player.rebarAnimTimer > 0 && !moving) {
+        const folding = player.rebarFailMode && !player.rebarFailDropped;
+        closeUp += ((player.rebarAnimTimer > 0.35 || folding ? 1 : 0) - closeUp) * (1 - Math.exp(-dt * 3));
+        if ((player.rebarAnimTimer > 0 || folding) && !moving) {
           const turn = Math.atan2(Math.sin(0.55 - player.root.rotation.y), Math.cos(0.55 - player.root.rotation.y));
           player.root.rotation.y += turn * (1 - Math.exp(-dt * 7));
         }
@@ -2408,7 +2460,7 @@
     }
 
     window.ElminRig?.update(player, now);
-    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
+    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.rebarFailMode || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
     renderer.render(scene, camera);
   }
 
