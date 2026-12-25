@@ -1,5 +1,5 @@
 window.AbiNet = (() => {
-  const MAX = 4, VERSION = 1, NAME_MAX = 14;
+  const MAX = 4, VERSION = 2, NAME_MAX = 14, LOOKS = 8;
   const PREFIX = "abi3d-room-", GUEST = "abi3d-guest-", SCRIPT = "peerjs.min.js?v=1.5.5";
   const LOAD_LIMIT = 25000, BROKER_LIMIT = 15000, JOIN_LIMIT = 20000, WELCOME_LIMIT = 10000, HELLO_LIMIT = 30000, CALL_LIMIT = 20000;
   const BEAT = 5000, SILENCE = 45000, LOST = 15000, MIC_GAP = 400, SLEEP = 30000, EARLY = 6000, FLUSH = 400;
@@ -15,7 +15,7 @@ window.AbiNet = (() => {
   const net = {
     MAX, VERSION, mode: "off", isHost: false, slot: -1, code: "", mic: false, players, defaultName: "Abi",
     on: { message: noop, players: noop, joined: noop, left: noop, closed: noop, unheard: noop },
-    create, join, leave, send, sendTo, relay, setMic, setMuted, unlock
+    create, join, leave, send, sendTo, relay, setMic, setMuted, setLook, unlock
   };
 
   const error = (code) => Object.assign(new Error("AbiNet: " + code), { code });
@@ -80,13 +80,13 @@ window.AbiNet = (() => {
     });
   }
 
-  function begin(isHost, name, fallback, run) {
+  function begin(isHost, name, fallback, look, run) {
     if (S) return Promise.reject(error("busy"));
     if (!window.RTCPeerConnection) return Promise.reject(error("unsupported"));
     net.defaultName = cleanName(fallback, cleanName(net.defaultName, "Abi"));
     return new Promise((resolve, reject) => {
       const s = S = {
-        isHost, resolve, reject, name: cleanName(name, net.defaultName), settled: false, dead: false,
+        isHost, resolve, reject, look, name: cleanName(name, net.defaultName), settled: false, dead: false,
         peer: null, up: false, pause: 0, again: 0, limit: 0, conn: null, links: new Set(), timers: new Set(),
         tick: Date.now(), beat: 0, meter: 0, stream: null, own: null, ask: null, turn: 0,
         out: new Map(), inc: new Map(), early: [], stuck: new Set(), armed: false, tap: () => unlock(), unwatch: noop
@@ -104,26 +104,55 @@ window.AbiNet = (() => {
     });
   }
 
-  function create(name, fallback) {
-    return begin(true, name, fallback, (s) => claim(s, 5));
+  function create(name, fallback, look) {
+    return begin(true, name, fallback, look, (s) => claim(s, 5));
   }
 
   function claim(s, tries) {
     const code = digits();
     openPeer(s, PREFIX + code, () => {
-      players[0] = person(0, s.name, s.peer.id, true);
+      players[0] = person(0, s.name, s.peer.id, true, freeLook(s.look, 0));
       opened(s, 0, code);
     }, () => tries > 1 ? claim(s, tries - 1) : fail(s, "busy"));
   }
 
-  function join(code, name, fallback) {
+  function join(code, name, fallback, look) {
     const clean = String(code == null ? "" : code).trim();
     if (!S && !/^\d{6}$/.test(clean)) return Promise.reject(error("notfound"));
-    return begin(false, name, fallback, (s) => openPeer(s, GUEST + token(), () => reach(s, clean), () => fail(s, "network")));
+    return begin(false, name, fallback, look, (s) => openPeer(s, GUEST + token(), () => reach(s, clean), () => fail(s, "network")));
   }
 
-  function person(slot, name, peerId, me) {
-    return { slot, name, peerId, mic: false, muted: false, level: 0, talking: false, me };
+  const isLook = (n) => Number.isInteger(n) && n >= 0 && n < LOOKS;
+
+  function freeLook(want, slot) {
+    const taken = (n) => players.some((p) => p && p.slot !== slot && p.look === n);
+    if (isLook(want) && !taken(want)) return want;
+    let n = 0;
+    while (taken(n)) n++;
+    return n;
+  }
+
+  function setLook(n) {
+    if (net.mode !== "open" || !isLook(n)) return;
+    if (net.isHost) wear(S, 0, n);
+    else push(S.conn, { t: "_look", look: n });
+  }
+
+  function wear(s, slot, n) {
+    if (players[slot].look === n || freeLook(n, slot) !== n) return;
+    players[slot].look = n;
+    tell(s);
+    emit("players");
+  }
+
+  function iceServers() {
+    const r = window.ABI_RELAY, list = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+    if (r && r.username && r.credential) list.push({ urls: r.urls, username: r.username, credential: r.credential });
+    return list;
+  }
+
+  function person(slot, name, peerId, me, look = 0) {
+    return { slot, name, peerId, look, mic: false, muted: false, level: 0, talking: false, me };
   }
 
   function opened(s, slot, code) {
@@ -251,7 +280,7 @@ window.AbiNet = (() => {
   }
 
   function openPeer(s, id, ready, taken) {
-    const peer = s.peer = new window.Peer(id);
+    const peer = s.peer = new window.Peer(id, { config: { iceServers: iceServers() } });
     const mine = () => !s.dead && s.peer === peer;
     stop(s, s.limit);
     s.limit = later(s, () => fail(s, "network"), BROKER_LIMIT);
@@ -374,6 +403,10 @@ window.AbiNet = (() => {
     }
     if (m.t[0] !== "_") return emit("message", m, g.slot);
     if (m.t === "_bye") return drop(s, g);
+    if (m.t === "_look" && isLook(m.look) && Date.now() - (g.lookAt || 0) > 150) {
+      g.lookAt = Date.now();
+      wear(s, g.slot, m.look);
+    }
     if (m.t === "_mic" && typeof m.on === "boolean") {
       g.mic = m.on;
       if (!g.micWait) showMic(s, g);
@@ -402,7 +435,7 @@ window.AbiNet = (() => {
     if (slot < 0) return refuse(s, g, "full");
     stop(s, g.limit);
     g.slot = slot;
-    const p = players[slot] = person(slot, cleanName(m.name, net.defaultName), g.conn.peer, false);
+    const p = players[slot] = person(slot, cleanName(m.name, net.defaultName), g.conn.peer, false, freeLook(m.look, slot));
     push(g.conn, { t: "_welcome", v: VERSION, slot, list: roster() });
     tell(s, slot);
     syncCalls(s);
@@ -437,7 +470,7 @@ window.AbiNet = (() => {
     if (!s.dead) emit("left", g.slot, p);
   }
 
-  const roster = () => players.map((p) => p && { name: p.name, peerId: p.peerId, mic: p.mic });
+  const roster = () => players.map((p) => p && { name: p.name, peerId: p.peerId, mic: p.mic, look: p.look });
 
   function tell(s, except) {
     const msg = { t: "_roster", list: roster() };
@@ -465,7 +498,7 @@ window.AbiNet = (() => {
       seen = true;
       stop(s, s.limit);
       s.limit = later(s, lost, WELCOME_LIMIT);
-      push(conn, { t: "_hello", v: VERSION, name: s.name });
+      push(conn, { t: "_hello", v: VERSION, name: s.name, look: s.look });
     });
     conn.on("data", (m) => {
       if (s.dead) return;
@@ -488,7 +521,7 @@ window.AbiNet = (() => {
       if (m.v !== VERSION) return fail(s, "version");
       const entry = Array.isArray(m.list) && Number.isInteger(m.slot) && m.slot > 0 && m.slot < MAX && m.list[m.slot];
       if (!entry) return fail(s, "network");
-      players[m.slot] = person(m.slot, cleanName(entry.name, s.name), s.peer.id, true);
+      players[m.slot] = person(m.slot, cleanName(entry.name, s.name), s.peer.id, true, isLook(entry.look) ? entry.look : 0);
       net.slot = m.slot;
       applyRoster(s, m.list, false);
       opened(s, m.slot, code);
@@ -502,7 +535,10 @@ window.AbiNet = (() => {
     const came = [], gone = [], ids = new Set([s.peer.id]);
     for (let i = 0; i < MAX; i++) {
       const old = players[i];
-      if (old && old.me) continue;
+      if (old && old.me) {
+        if (list[i] && isLook(list[i].look)) old.look = list[i].look;
+        continue;
+      }
       const e = list[i], id = i ? e && e.peerId : s.conn.peer;
       const ok = typeof id === "string" && /^[\w-]{1,64}$/.test(id) && !ids.has(id) && (!i || typeof e === "object");
       if (ok) ids.add(id);
@@ -514,6 +550,7 @@ window.AbiNet = (() => {
       const name = cleanName(e && e.name, net.defaultName);
       if (!players[i]) came.push(players[i] = person(i, name, id, false));
       players[i].name = name;
+      players[i].look = e && isLook(e.look) ? e.look : 0;
       players[i].mic = !!e && e.mic === true;
     }
     for (const p of gone) {

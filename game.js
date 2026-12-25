@@ -29,7 +29,7 @@
       audioCtx.createMediaElementSource(bgmAudio).connect(bgmGain);
       bgmGain.connect(audioCtx.destination);
     }
-    if ((!bgmStarted || bgmAudio.paused) && !isMuted && !isMusicMuted) {
+    if ((!bgmStarted || (coop.active && bgmAudio.paused)) && !isMuted && !isMusicMuted) {
       bgmStarted = true;
       bgmAudio.play().catch(() => { bgmStarted = false; });
     }
@@ -946,6 +946,14 @@
     return { ...t, startX: pos.x, progress: 0, pulled: false, solid: AbiWorld.solid(pos.x + 0.2, pos.z, 6, 1.95) };
   }
 
+  function trimDropped() {
+    while (droppedRebars.length > 12) {
+      const old = droppedRebars.shift().mesh;
+      worldGroup.remove(old);
+      old.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    }
+  }
+
   function spawnDroppedBentRebar(pos, fwd, yaw = player.root.rotation.y, body = ElminRig) {
     const g = ElminRig.bentRebar(rustyRebarMat);
     const hand = body.handPoint(new THREE.Vector3());
@@ -958,6 +966,7 @@
       rotVel: (Math.random() - 0.5) * 6,
       landed: false
     });
+    trimDropped();
   }
 
   function spawnDroppedFoldedBundle(pos, fwd, body = ElminRig) {
@@ -972,6 +981,7 @@
       landed: false,
       lying: new THREE.Quaternion().setFromRotationMatrix(lying)
     });
+    trimDropped();
   }
 
   function spawnDroppedStraightRebar(pos, fwd) {
@@ -1132,7 +1142,9 @@
     worldGroup.add(model.root);
     window.ElminRig?.attach(model, fpRig);
     coop.enter(worldGroup);
+    coop.reveal(true);
     AbiWorld.warmUp(idx, camera);
+    coop.reveal(false);
     fpYaw = Math.PI;
     fpPitch = -0.1;
     player = {
@@ -1425,6 +1437,11 @@
       player.thickRebarCharges = Math.max(0, player.thickRebarCharges - 1);
       r.leftAt = performance.now();
     }
+    if (rebarStruggle.active && rebarStruggle.pickup === i) {
+      rebarStruggle.active = false;
+      Object.assign(player, { rebarAnimTimer: 0, rebarFailMode: false, rebarFailPower: 0, rebarFailProgress: 0, rebarFailShow: 0 });
+      r.leftAt = performance.now();
+    }
     r.collected = false;
     r.by = -1;
     r.group.visible = true;
@@ -1446,7 +1463,7 @@
   function truckDone() {
     truckObj.pulled = true;
     if (towRope) towRope.visible = false;
-    score += 500;
+    if (!coop.guest) score += 500;
     sfx.victory();
     showCallout(I18N[currentLang].calloutTruck);
     updateHUD();
@@ -1832,8 +1849,10 @@
     updateToolLabels();
   }
   function syncBgmState() {
-    if (isMuted || isMusicMuted) bgmAudio.pause();
-    else ensureAudio();
+    if (isMuted || isMusicMuted) {
+      bgmStarted = false;
+      bgmAudio.pause();
+    } else ensureAudio();
   }
   function toggleSound() {
     isMuted = !isMuted;
@@ -2013,6 +2032,7 @@
 
   function returnToMenu() {
     gameState = "menu";
+    if (player) Object.assign(player, { hurt: 0, down: 0, downTime: null });
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     syncCameraModeVisuals();
     document.getElementById("modal-overlay").classList.add("hidden");

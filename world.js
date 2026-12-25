@@ -995,6 +995,7 @@ window.AbiWorld = (() => {
     const list = [mat("concrete"), rebarMaterial(), mat("wood", wood), mat("wood"), crackDecal()];
     if (i === 0) list.push(mat("melon"), mat("flesh", two), plain(0xb3142a, 0.12), plain(0x15100c, 0.35), splatDecal(), ...[0, 1, 2].flatMap(k => [melonDecal(k), doorDecal(k)]));
     if (i === 2) list.push(ropeMaterial());
+    if (i === 0 || i === 3) list.push(once("glass", () => new THREE.MeshPhysicalMaterial({ transmission: 0.55, transparent: true })));
     const hold = new THREE.Group(), dot = once("dot", () => new THREE.PlaneGeometry(0.001, 0.001));
     list.forEach(m => { const o = new THREE.Mesh(dot, m); o.frustumCulled = false; o.receiveShadow = true; o.castShadow = true; hold.add(o); });
     const shapes = [...rocks(), ...splinters(), ...planks(), ...stubsOfSteel(), ...(i === 0 ? [drops()[0], ...[...slices(), ...rinds()].map(w => w.g)] : [])];

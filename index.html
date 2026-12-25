@@ -67,6 +67,7 @@
       backdrop-filter: blur(6px);
     }
     .overlay.hidden { display: none; }
+    #room-overlay { background: #0b0f17; backdrop-filter: none; }
 
     .card {
       width: 100%; max-width: 720px;
@@ -227,6 +228,17 @@
     .room-join .btn-secondary { margin: 0; flex-shrink: 0; }
     #room-code-input { letter-spacing: 3px; }
 
+    .room-look-lbl { margin: 12px 0 7px; }
+    .room-looks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+    .look {
+      justify-self: center; width: 100%; max-width: 34px; aspect-ratio: 1; padding: 0;
+      border: 2px solid rgba(255,255,255,0.35); border-radius: 50%;
+      cursor: pointer; touch-action: manipulation; transition: 0.15s;
+    }
+    .look.on { border-color: #10151f; box-shadow: 0 0 0 3px var(--gold); }
+    .room-card .look:disabled { opacity: 0.2; }
+    #room-lobby .room-looks { max-width: 320px; margin: 12px auto 0; }
+
     .room-code-row {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
       gap: 2px 14px; margin-bottom: 12px;
@@ -274,6 +286,7 @@
       grid-area: dot; position: relative; display: block;
       width: 12px; height: 12px; border-radius: 50%;
       background: rgba(255,255,255,0.25);
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.5);
     }
     .room-dot::after {
       content: ""; position: absolute; inset: -4px; border-radius: 50%;
@@ -289,8 +302,9 @@
     }
     .room-hp > i {
       display: block; width: 100%; height: 100%;
-      background: linear-gradient(90deg, #ef233c, #ff4d6d);
+      background: var(--green);
     }
+    .room-hp > i.low { background: #ff4d5e; }
     .room-talk { grid-area: talk; font-size: 12px; line-height: 1; opacity: 0.6; visibility: hidden; }
     .room-talk:empty::before { content: "🎤"; }
     .mic-on .room-talk { visibility: visible; }
@@ -382,34 +396,36 @@
     .hud-left {
       display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
     }
-    #room-box { width: 300px; padding: 6px 8px 6px 14px; pointer-events: none; }
-    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    #room-box-code {
-      min-width: 0; font-size: 12px; font-weight: 900; letter-spacing: 1px; color: var(--gold);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    #room-box { width: 172px; pointer-events: none; }
+    #room-list { display: grid; gap: 3px; }
+    .room-row {
+      display: grid; grid-template-columns: 16px minmax(0, 1fr) 30px; grid-template-rows: 15px 4px;
+      grid-template-areas: "dot name mute" "dot hp mute";
+      align-content: center; align-items: center; column-gap: 7px;
+      height: 25px; padding-left: 5px; border-radius: 7px;
+      background: linear-gradient(90deg, rgba(12, 16, 24, 0.78), rgba(12, 16, 24, 0.5));
     }
+    .room-row .room-dot {
+      width: 16px; height: 16px; border-radius: 5px;
+      font-size: 10.5px; font-weight: 900; line-height: 16px; text-align: center;
+    }
+    .room-row .room-dot::after { inset: -3px; border-radius: 7px; }
+    .room-row .room-name { font-size: 11.5px; line-height: 15px; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+    .room-row .room-hp { height: 3px; }
+    .room-row .room-mute, #btn-mic { width: 30px; height: 25px; border-radius: 7px; font-size: 12px; }
+    .room-row:not(.mic-on, .muted) .room-mute { opacity: 0.35; }
     #btn-mic {
-      position: relative; flex-shrink: 0; min-width: 34px; height: 30px; padding: 0 6px;
-      background: rgba(255,255,255,0.1);
-      border: 1px solid rgba(255,255,255,0.22);
-      border-radius: 9px;
-      color: #fff; font-family: inherit; font-size: 14px; font-weight: 700; line-height: 1;
+      grid-area: mute; position: relative; padding: 0;
+      background: rgba(255,255,255,0.14); border: 1px solid transparent;
+      color: #fff; font-family: inherit; line-height: 1;
       cursor: pointer; pointer-events: auto; touch-action: manipulation;
     }
+    #btn-mic::before { content: ""; position: absolute; inset: -6px -4px -2px -14px; }
     #btn-mic:not(.on)::after {
-      content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 2px;
+      content: ""; position: absolute; left: 50%; top: 50%; width: 19px; height: 2px;
       background: var(--red); border-radius: 2px;
-      transform: translate(-50%, -50%) rotate(-45deg);
+      transform: translate(-50%, -50%) rotate(45deg);
     }
-    .room-row {
-      display: grid; grid-template-columns: 12px minmax(0, 1fr) 70px 16px 30px;
-      grid-template-areas: "dot name hp talk mute";
-      align-items: center; column-gap: 8px;
-      height: 30px; font-size: 13px;
-    }
-    .room-row.empty { display: none; }
-    .room-row .room-dot { width: 10px; height: 10px; }
-    .room-row .room-mute { width: 30px; height: 30px; font-size: 13px; }
     #btn-menu, #modal-tools { display: none; }
     .menu-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: center; }
     .menu-main, .menu-tools { display: contents; }
@@ -532,7 +548,9 @@
       .hud-top { flex-wrap: nowrap; }
       .hud-right { flex-flow: row wrap; justify-content: flex-end; align-items: center; gap: 6px; width: 160px; flex-shrink: 0; }
       #hud-timer-box { order: 3; }
+      #room-box { order: 4; width: 150px; }
       .hud-right > .hud-box { height: 44px; padding: 0 10px; line-height: 42px; }
+      .hud-right > #hud-timer-box { height: 30px; line-height: 28px; }
       .hud-right > .btn-secondary { display: none; }
       .score-pill, .timer-pill { font-size: 13px; white-space: nowrap; }
       #btn-menu {
@@ -594,22 +612,6 @@
       #callout { top: auto; bottom: 88px; width: max-content; max-width: 88vw; font-size: 18px; letter-spacing: 1px; }
       .card { padding: 18px 16px; }
       .hud-left { gap: 6px; }
-      #room-box { width: clamp(200px, calc(100vw - 420px), 280px); padding: 3px 5px; }
-      #room-box-code { font-size: 11px; line-height: 14px; }
-      #room-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
-      .room-row {
-        grid-template-columns: 8px minmax(0, 1fr) auto auto;
-        grid-template-rows: 19px 11px;
-        grid-template-areas: "dot name talk mute" "dot hp hp mute";
-        column-gap: 5px; font-size: 10.5px;
-      }
-      .room-row .room-dot { width: 8px; height: 8px; }
-      .room-row .room-dot::after { inset: -3px; }
-      .room-row .room-name { align-self: end; line-height: 14px; }
-      .room-row .room-hp { align-self: start; height: 3px; margin-top: 2px; }
-      .room-row .room-talk { display: none; font-size: 9px; }
-      .room-row.mic-on .room-talk { display: block; }
-      .room-row .room-mute { font-size: 12px; }
       #room-title { font-size: 22px; margin-bottom: 10px; }
       .room-slot { height: 42px; }
       .room-actions {
@@ -622,11 +624,13 @@
       .room-actions > #btn-room-mic { flex-grow: 1.35; font-size: 12px; }
       #room-lobby:not(.hidden) ~ #room-msg { bottom: 56px; }
     }
+    @media (hover: none) and (pointer: coarse) and (min-width: 600px), (min-width: 600px) and (max-width: 820px) {
+      .hud-right { width: 238px; }
+      #hud-timer-box { order: 0; }
+    }
     @media (hover: none) and (pointer: coarse) and (max-height: 356px), (max-width: 820px) and (max-height: 356px) {
-      #room-box { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; }
-      .room-head, #room-list { display: contents; }
-      #room-box-code, .room-row.me, .room-row.mic-on .room-talk { display: none; }
-      #btn-mic { justify-self: start; }
+      #room-list { gap: 2px; }
+      .room-row, .room-row .room-mute, #btn-mic { height: 22px; }
     }
     @media (max-width: 480px) and (orientation: portrait) {
       .hud-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
@@ -635,10 +639,6 @@
       .hud-top .bar-wrap { width: 54px; }
       .objectives-box { grid-area: 2 / 1; justify-self: start; min-width: 0; }
       .hud-right { grid-area: 1 / 2 / span 2; width: 156px; }
-      #room-box { grid-area: 3 / 1 / 4 / 3; display: flex; gap: 6px; width: 100%; min-width: 0; }
-      .room-head { flex-direction: column; justify-content: center; gap: 2px; width: 48px; flex-shrink: 0; }
-      #room-box-code { font-size: 10px; letter-spacing: 0; }
-      #room-list { flex: 1; min-width: 0; }
       #room-slots { grid-template-columns: minmax(0, 1fr); }
       #pull-prompt, #struggle-wrap { bottom: 178px; max-width: 92vw; }
       #callout { bottom: 250px; max-width: 92vw; }
@@ -678,13 +678,6 @@
           </div>
           <div class="rebar-pill hidden" id="rebar-active-pill">ARMATUR AKTİV!</div>
         </div>
-        <div class="hud-box hidden" id="room-box">
-          <div class="room-head">
-            <span id="room-box-code"></span>
-            <button id="btn-mic">🎤</button>
-          </div>
-          <div id="room-list"></div>
-        </div>
       </div>
 
       <div class="hud-box objectives-box">
@@ -705,6 +698,10 @@
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-fullscreen">⛶ TAM EKRAN</button>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-pause">PAUZA</button>
         <button class="hud-box" id="btn-menu" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></button>
+        <div class="hidden" id="room-box">
+          <button id="btn-mic" type="button">🎤</button>
+          <div id="room-list"></div>
+        </div>
       </div>
     </div>
 
@@ -835,6 +832,8 @@
       <div id="room-entry">
         <label class="room-lbl" id="room-name-lbl" for="room-name">ADIN</label>
         <input class="room-input" id="room-name" type="text" maxlength="14" placeholder="Adını yaz" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" />
+        <div class="room-lbl room-look-lbl">KÖYNƏK RƏNGİ</div>
+        <div class="room-looks"></div>
         <button class="btn-primary" id="btn-room-create">OTAQ YARAT</button>
         <div id="room-or">və ya</div>
         <div class="room-join">
@@ -850,6 +849,7 @@
           <button class="btn-secondary" id="btn-room-share">🔗 LİNKİ GÖNDƏR</button>
         </div>
         <div id="room-slots"></div>
+        <div class="room-looks"></div>
         <div class="mission-grid" id="room-missions"></div>
         <div class="room-actions">
           <button class="btn-primary" id="btn-room-start">OYUNA BAŞLA</button>
@@ -864,11 +864,12 @@
   </div>
 
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="i18n.js?v=10"></script>
-  <script src="world.js?v=10"></script>
-  <script src="elmin-model.js?v=10"></script>
-  <script src="net.js?v=10"></script>
-  <script src="coop.js?v=10"></script>
-  <script src="game.js?v=10"></script>
+  <script src="i18n.js?v=11"></script>
+  <script src="world.js?v=11"></script>
+  <script src="elmin-model.js?v=11"></script>
+  <script src="relay.js?v=11"></script>
+  <script src="net.js?v=11"></script>
+  <script src="coop.js?v=11"></script>
+  <script src="game.js?v=11"></script>
 </body>
 </html>

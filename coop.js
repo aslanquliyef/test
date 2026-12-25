@@ -1,15 +1,24 @@
 window.AbiCoop = (game) => {
   const net = window.AbiNet;
-  const SHIRTS = [null, 0xb0182a, 0x1c4fc4, 0x14803c];
-  const COLORS = ["#ffc43d", "#ff5d6c", "#5aa2ff", "#4fd27f"];
+  const LOOKS = [
+    { shirt: null, dot: "#14161b", ink: "#ffffff", tag: "#a9b8cf" },
+    { shirt: 0xb0182a, dot: "#e5384a", ink: "#ffffff", tag: "#ff5d6c" },
+    { shirt: 0x1c4fc4, dot: "#3f86f5", ink: "#ffffff", tag: "#5aa2ff" },
+    { shirt: 0x14803c, dot: "#2fb865", ink: "#0b0f17", tag: "#4fd27f" },
+    { shirt: 0xd9a400, dot: "#ffd23f", ink: "#0b0f17", tag: "#ffd23f" },
+    { shirt: 0xd8560a, dot: "#ff8c3a", ink: "#0b0f17", tag: "#ff8c3a" },
+    { shirt: 0x6a24b8, dot: "#a35cf5", ink: "#ffffff", tag: "#c08fff" },
+    { shirt: 0xd5d9e0, dot: "#f3f5f8", ink: "#0b0f17", tag: "#ffffff" }
+  ];
   const SPAWN = [0, -2.8, 2.8, -5.6];
   const SEND = 1 / 15, DELAY = 110, REBAR_TIME = 5.9, DROP_AT = 0.478, MAX_HP = 120;
   const DAMAGE = { fist: 5, finger: 1 };
   const ACTS = ["finger", "fist", "groundFist", "pull", "wrap"];
   const HELP_REACH = 3.6;
   const IDLE_LIMIT = 30000;
-  const RATES = { hurt: [6, 8], act: [12, 12], wrap: [0.5, 3], ko: [1, 3], help: [15, 15], load: [1, 6] };
+  const RATES = { fist: [2, 3], finger: [4, 6], tap: [4, 4], act: [12, 12], wrap: [0.5, 3], ko: [1, 3], help: [15, 15], load: [1, 6] };
   const $ = (id) => document.getElementById(id);
+  const micButton = $("btn-mic");
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const isIndex = (v, list) => Number.isInteger(v) && v >= 0 && v < list.length;
@@ -22,7 +31,7 @@ window.AbiCoop = (game) => {
   const activeAt = new Map();
   const budgets = new Map();
   let world = null, epoch = 0, phase = "lobby", helpCd = 0, sendIn = 0, tickIn = 0, idle = 0, lastSent = "", lastFrame = 0, lastHitNote = 0, moving = false, frame = 0;
-  let mission = 0, notice = "", busy = false, cardsKey = "", lastWords = null;
+  let mission = 0, notice = "", busy = false, cardsKey = "", lastWords = null, base = 0, lastBeat = 0;
 
   const active = () => net.mode === "open";
   const inGame = () => active() && phase === "play" && game.state === "playing";
@@ -35,6 +44,12 @@ window.AbiCoop = (game) => {
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   const loudness = (pos) => clamp(1.05 - flat(pos, game.player.root.position) / 26, 0.25, 0.85);
 
+  function lookOf(slot) {
+    const p = net.players[slot];
+    if (p) return LOOKS[p.look];
+    return LOOKS[net.players.some(q => q && !q.look) ? 1 : 0];
+  }
+
   function makeTag(slot) {
     const canvas = document.createElement("canvas");
     canvas.width = 256;
@@ -46,7 +61,7 @@ window.AbiCoop = (game) => {
     sprite.renderOrder = 6;
     let shown = "";
     const draw = (name, hp, talking) => {
-      const key = name + "|" + Math.ceil(hp) + "|" + talking;
+      const color = lookOf(slot).tag, key = [name, Math.ceil(hp), talking, color].join("|");
       if (key === shown) return;
       shown = key;
       const g = canvas.getContext("2d");
@@ -59,7 +74,7 @@ window.AbiCoop = (game) => {
       g.strokeStyle = "rgba(6,9,14,0.85)";
       const label = (talking ? "🎤 " : "") + name;
       g.strokeText(label, 128, 28, 244);
-      g.fillStyle = COLORS[slot];
+      g.fillStyle = color;
       g.fillText(label, 128, 28, 244);
       g.fillStyle = "rgba(6,9,14,0.75)";
       g.fillRect(58, 54, 140, 14);
@@ -74,8 +89,9 @@ window.AbiCoop = (game) => {
     const root = new THREE.Group();
     root.visible = false;
     const actor = window.ElminRig.actor();
-    actor.tint(SHIRTS[slot]);
+    actor.tint(lookOf(slot).shirt);
     const tag = makeTag(slot);
+    tag.sprite.frustumCulled = false;
     root.add(tag.sprite);
     const a = {
       slot, root, actor, tag, rope: null, queue: [], skew: null, fresh: true, mode: 0, taps: 0, dropped: true, hp: MAX_HP, speed: 0,
@@ -107,7 +123,10 @@ window.AbiCoop = (game) => {
     a.actor.detach();
     a.tag.dispose();
     if (a.root.parent) a.root.parent.remove(a.root);
-    if (a.rope && a.rope.parent) a.rope.parent.remove(a.rope);
+    if (a.rope) {
+      a.rope.removeFromParent();
+      a.rope.geometry.dispose();
+    }
   }
 
   const avatarOf = (slot) => avatars.get(slot) || makeAvatar(slot);
@@ -115,13 +134,23 @@ window.AbiCoop = (game) => {
   function enter(group) {
     world = group;
     if (!active()) return;
-    window.ElminRig.tint(SHIRTS[net.slot]);
+    window.ElminRig.tint(lookOf(net.slot).shirt);
     net.players.forEach(p => { if (p && !p.me) avatarOf(p.slot); });
+    const spare = net.players.indexOf(null);
+    if (spare > 0) avatarOf(spare);
     avatars.forEach(settle);
     activeAt.clear();
     helpCd = sendIn = 0;
     lastSent = "";
   }
+
+  function dress() {
+    if (!active()) return;
+    window.ElminRig.tint(lookOf(net.slot).shirt);
+    avatars.forEach(a => { if (net.players[a.slot]) a.actor.tint(lookOf(a.slot).shirt); });
+  }
+
+  const reveal = (on) => avatars.forEach(a => { a.root.visible = on; });
 
   const validState = (d) => Array.isArray(d) && d.length === 12 && d.every(v => Number.isFinite(v) && Math.abs(v) < 1e10) && Math.abs(d[1]) < 30 && Math.abs(d[2]) < 30;
 
@@ -130,7 +159,8 @@ window.AbiCoop = (game) => {
     const last = a.queue[a.queue.length - 1];
     if (last && d[0] <= last[0]) return;
     noteActivity(slot, d);
-    a.skew = a.skew === null || Math.abs(gap - a.skew) > 4000 ? gap : Math.min(a.skew + 0.5, gap);
+    a.heard = now;
+    a.skew = a.skew === null || Math.abs(gap - a.skew) > 4000 ? gap : Math.min(a.skew + Math.max(0.5, (gap - a.skew) * 0.05), gap);
     a.queue.push(d);
     if (a.queue.length > 40) a.queue.shift();
   }
@@ -199,13 +229,14 @@ window.AbiCoop = (game) => {
       }
     } else if (a.rebarFailMode) Object.assign(a, { rebarFailMode: false, rebarFailProgress: 0, rebarFailShow: 0, rebarFailDropped: false });
     if (from[6] !== a.taps) {
+      const heard = !a.fresh && mode > 1 && allowed("tap", a.slot, 0);
       if (!a.fresh && mode === 3) {
         const before = a.mode === 3 ? a.attempt : 0;
         a.rebarFailPower = 1;
         a.attempt = before + (a.mode === 3 ? Math.max(1, from[6] - a.taps) : 1);
-        game.atLevel(level, () => game.sounds.fold(before < 3 && a.attempt >= 3, before === 0 ? 0.25 : 0));
+        if (heard) game.atLevel(level, () => game.sounds.fold(before < 3 && a.attempt >= 3, before === 0 ? 0.25 : 0));
       } else if (!a.fresh && mode === 2) {
-        game.atLevel(level, () => game.sounds.slice(clamp((1 - at(5) / REBAR_TIME) / 0.88, 0, 1) * 0.88, 0.85));
+        if (heard) game.atLevel(level, () => game.sounds.slice(clamp((1 - at(5) / REBAR_TIME) / 0.88, 0, 1) * 0.88, 0.85));
       }
       a.taps = from[6];
     }
@@ -323,7 +354,10 @@ window.AbiCoop = (game) => {
     } else {
       a.attackType = kind;
       a.attackTimer = kind === "finger" ? 0.28 : 0.58;
-      if (kind === "finger") game.atLevel(level, game.sounds.abi);
+      if (kind === "finger" && performance.now() - (a.spoke || 0) > 200) {
+        a.spoke = performance.now();
+        game.atLevel(level, game.sounds.abi);
+      }
     }
   }
 
@@ -351,7 +385,10 @@ window.AbiCoop = (game) => {
       const a = avatars.get(msg.to);
       if (!a || !a.root.visible) return;
       a.hurt = 1;
-      if (msg.a === "fist") game.atLevel(loudness(a.root.position), game.sounds.hit);
+      if (msg.a === "fist" && performance.now() - (a.struckAt || 0) > 200) {
+        a.struckAt = performance.now();
+        game.atLevel(loudness(a.root.position), game.sounds.hit);
+      }
       return;
     }
     if (game.state !== "playing" || game.player.downTime !== null) return;
@@ -376,7 +413,7 @@ window.AbiCoop = (game) => {
     const me = game.player.root.position;
     let best = null, reach = HELP_REACH;
     avatars.forEach(a => {
-      if (!a.root.visible || (a.mode !== 2 && a.mode !== 3) || a.rebarFailShow > 0 || a.rebarFailDropped) return;
+      if (!a.root.visible || (a.mode !== 2 && a.mode !== 3) || a.rebarFailShow > 0 || a.rebarFailDropped || performance.now() - a.heard > 1500) return;
       const d = flat(me, a.root.position);
       if (d < reach) { reach = d; best = a; }
     });
@@ -494,6 +531,7 @@ window.AbiCoop = (game) => {
   function begin(m, points) {
     phase = "play";
     mission = m;
+    base = points;
     notice = "";
     $("room-overlay").classList.add("hidden");
     game.beginMission(m, points);
@@ -555,7 +593,7 @@ window.AbiCoop = (game) => {
         return;
       case "hurt":
         if (!isSlot(who) || !isSlot(msg.to) || msg.to === who || !Object.hasOwn(DAMAGE, msg.a) || !Number.isFinite(msg.x) || !Number.isFinite(msg.z)) return;
-        if (!allowed("hurt", who, msg.to)) return;
+        if (!allowed(msg.a, who, msg.to)) return;
         if (host) net.relay({ t: "hurt", p: who, to: msg.to, a: msg.a, x: msg.x, z: msg.z, e: epoch }, who);
         takeHurt({ ...msg, p: who });
         return;
@@ -583,7 +621,9 @@ window.AbiCoop = (game) => {
       } else if (msg.t === "want") {
         if (isIndex(msg.i, game.pickups)) grant(msg.i, from);
       } else if (msg.t === "bent") {
-        if (!isIndex(msg.i, game.pickups) || game.pickups[msg.i].by !== from) return;
+        if (!isIndex(msg.i, game.pickups)) return;
+        if (!game.pickups[msg.i].collected) grant(msg.i, from);
+        if (game.pickups[msg.i].by !== from) return;
         game.bendDone(msg.i, !!msg.c);
         emit({ t: "bent", i: msg.i, c: msg.c ? 1 : 0 });
       } else if (msg.t === "pull") {
@@ -605,7 +645,7 @@ window.AbiCoop = (game) => {
       game.pickups[msg.i].by = msg.p;
       game.takePickup(msg.i, msg.p === net.slot);
     } else if (msg.t === "unpick") {
-      if (!isIndex(msg.i, game.pickups) || !game.pickups[msg.i].collected) return;
+      if (!isIndex(msg.i, game.pickups) || !game.pickups[msg.i].collected || game.pickups[msg.i].used) return;
       game.pickups[msg.i].asked = 0;
       game.returnPickup(msg.i);
     } else if (msg.t === "bent") {
@@ -637,11 +677,11 @@ window.AbiCoop = (game) => {
       title.textContent = r.title;
       desc.textContent = `${r.code}: ${net.code}`;
       add(t.resumeBtn, "btn-primary", game.togglePause);
-      if (net.isHost) add(t.restartBtn, "btn-secondary", () => startMission(m, 0));
+      if (net.isHost) add(t.restartBtn, "btn-secondary", () => startMission(m, base));
     } else if (mode === "gameover") {
       title.textContent = t.gameOverTitle;
       desc.textContent = net.isHost ? t.gameOverDesc : r.ends;
-      if (net.isHost) add(t.restartBtn, "btn-primary", () => startMission(m, 0));
+      if (net.isHost) add(t.restartBtn, "btn-primary", () => startMission(m, base));
     } else {
       const next = m < 4;
       title.textContent = next ? t.victoryTitle : t.allClearTitle;
@@ -694,7 +734,10 @@ window.AbiCoop = (game) => {
     if (phase === "play" && player) game.showCallout(words().left.replace("{name}", () => player.name));
     render();
   };
-  net.on.players = () => render();
+  net.on.players = () => {
+    dress();
+    render();
+  };
   net.on.unheard = (slot) => {
     notice = fill(words().voiceFail, slot);
     if (phase === "play") game.showCallout(notice);
@@ -709,7 +752,10 @@ window.AbiCoop = (game) => {
   };
 
   setInterval(() => {
+    const late = performance.now() - lastBeat > 5000;
+    lastBeat = performance.now();
     if (!inGame() || !net.isHost) return;
+    if (late) activeAt.forEach(seen => { seen.time = performance.now(); });
     reclaimIdle();
     const gap = performance.now() - lastFrame;
     if (gap < 1500) return;
@@ -726,6 +772,11 @@ window.AbiCoop = (game) => {
   function openRoom() {
     $("room-overlay").classList.remove("hidden");
     render();
+  }
+
+  function wanted() {
+    const i = Number(localStorage.getItem("abi_look"));
+    return LOOKS[i] ? i : 0;
   }
 
   const cleanName = () => $("room-name").value.replace(/\s+/g, " ").trim().slice(0, 14);
@@ -749,8 +800,8 @@ window.AbiCoop = (game) => {
     notice = r.connecting;
     render();
     try {
-      await run(name, r.defaultName);
-      notice = "";
+      await run(name, r.defaultName, wanted());
+      notice = localStorage.getItem("abi_look") && net.players[net.slot].look !== wanted() ? words().colorTaken : "";
       if (net.isHost) mission = game.mission;
       holdPage();
     } catch (err) {
@@ -768,7 +819,7 @@ window.AbiCoop = (game) => {
       notice = words().badcode;
       return render();
     }
-    connect((name, fallback) => net.join(code, name, fallback));
+    connect((name, fallback, look) => net.join(code, name, fallback, look));
   }
 
   const link = () => `${location.origin}${location.pathname}?otaq=${net.code}`;
@@ -810,16 +861,18 @@ window.AbiCoop = (game) => {
     };
     el.className = cls;
     el.dataset.slot = slot;
-    part("span", "room-dot").style.background = COLORS[slot];
+    const dot = part("span", "room-dot", cls === "room-row" ? String(slot + 1) : "");
     if (!p) {
       el.classList.add("empty");
       part("span", "room-name", r.empty);
       return el;
     }
+    dot.style.background = lookOf(slot).dot;
+    dot.style.color = lookOf(slot).ink;
     const label = part("span", "room-name", cls === "room-row" ? p.name : (slot === 0 ? "👑 " : "") + p.name + (p.me ? ` (${r.you})` : ""));
     if (slot === 0) label.title = r.host;
     if (cls === "room-row") part("span", "room-hp").appendChild(document.createElement("i"));
-    part("span", "room-talk", p.mic ? "🎤" : "");
+    else part("span", "room-talk", p.mic ? "🎤" : "");
     el.classList.toggle("me", !!p.me);
     el.classList.toggle("mic-on", !!p.mic);
     el.classList.toggle("talking", p.talking);
@@ -830,17 +883,44 @@ window.AbiCoop = (game) => {
       b.title = p.muted ? r.unmute : r.mute;
       b.setAttribute("aria-label", b.title);
       b.addEventListener("click", () => { net.setMuted(slot, !p.muted); render(); });
-    }
+    } else if (cls === "room-row") el.appendChild(micButton);
     return el;
+  }
+
+  function paintLooks() {
+    const me = active() && net.players[net.slot], mine = me ? me.look : wanted(), names = words().colors;
+    document.querySelectorAll(".room-looks").forEach(box => {
+      if (!box.children.length) box.append(...LOOKS.map((look, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "look";
+        b.style.background = look.dot;
+        b.addEventListener("click", () => {
+          localStorage.setItem("abi_look", i);
+          if (active()) net.setLook(i);
+          if (!busy) notice = "";
+          render();
+        });
+        return b;
+      }));
+      [...box.children].forEach((b, i) => {
+        b.classList.toggle("on", i === mine);
+        b.setAttribute("aria-pressed", String(i === mine));
+        b.disabled = !!me && net.players.some(p => p && !p.me && p.look === i);
+        b.title = names[i];
+        b.setAttribute("aria-label", names[i]);
+      });
+    });
   }
 
   let rowsKey = "";
   function paintRows() {
-    const key = JSON.stringify([words().you, net.slot, net.players.map(p => p && [p.name, p.mic, p.muted, p.me])]);
+    const key = JSON.stringify([words().you, net.slot, net.players.map(p => p && [p.name, p.mic, p.muted, p.me, p.look])]);
     if (key !== rowsKey) {
       rowsKey = key;
       $("room-slots").replaceChildren(...net.players.map((p, i) => row(p, i, "room-slot")));
-      $("room-list").replaceChildren(...net.players.map((p, i) => p && row(p, i, "room-row")).filter(Boolean));
+      const mates = net.players.filter(Boolean).sort((a, b) => b.me - a.me);
+      $("room-list").replaceChildren(...mates.map(p => row(p, p.slot, "room-row")));
       paintBars();
       return;
     }
@@ -856,6 +936,7 @@ window.AbiCoop = (game) => {
       if (!bar) return;
       const hp = slot === net.slot ? game.player.hp : avatars.has(slot) ? avatars.get(slot).hp : MAX_HP;
       bar.style.width = clamp(hp / MAX_HP * 100, 0, 100) + "%";
+      bar.classList.toggle("low", hp <= 40);
     });
   }
 
@@ -865,6 +946,8 @@ window.AbiCoop = (game) => {
     $("room-title").textContent = r.title;
     $("room-name-lbl").textContent = r.name;
     $("room-name").placeholder = r.namePh;
+    document.querySelectorAll(".room-look-lbl").forEach(el => { el.textContent = r.color; });
+    paintLooks();
     $("btn-room-create").textContent = r.create;
     $("room-or").textContent = r.or;
     $("room-code-input").placeholder = r.codePh;
@@ -881,15 +964,13 @@ window.AbiCoop = (game) => {
     $("room-entry").classList.toggle("hidden", on);
     $("room-lobby").classList.toggle("hidden", !on);
     $("room-box").classList.toggle("hidden", !on);
-    ["btn-mic", "btn-room-mic"].forEach(id => {
-      $(id).classList.toggle("on", !!net.mic);
-      $(id).setAttribute("aria-label", net.mic ? r.micOn : r.micOff);
+    [micButton, $("btn-room-mic")].forEach(b => {
+      b.classList.toggle("on", !!net.mic);
+      b.setAttribute("aria-label", net.mic ? r.micOn : r.micOff);
     });
-    $("btn-mic").textContent = "🎤";
     $("btn-room-mic").textContent = "🎤 " + (net.mic ? r.micOn : r.micOff);
     if (!on) return;
     $("room-code").textContent = net.code;
-    $("room-box-code").textContent = net.code;
     $("btn-room-start").classList.toggle("hidden", !net.isHost);
     $("room-wait").classList.toggle("hidden", net.isHost);
     paintRows();
@@ -921,12 +1002,12 @@ window.AbiCoop = (game) => {
     if (game.state === "playing") game.togglePause();
   });
   $("btn-room").addEventListener("click", openRoom);
-  $("btn-room-create").addEventListener("click", () => connect((name, fallback) => net.create(name, fallback)));
+  $("btn-room-create").addEventListener("click", () => connect((name, fallback, look) => net.create(name, fallback, look)));
   $("btn-room-join").addEventListener("click", joinRoom);
   $("btn-room-share").addEventListener("click", share);
   $("btn-room-start").addEventListener("click", () => { game.enterFullscreen(); startMission(mission, 0); });
   $("btn-room-mic").addEventListener("click", toggleMic);
-  $("btn-mic").addEventListener("click", toggleMic);
+  micButton.addEventListener("click", toggleMic);
   $("btn-room-back").addEventListener("click", () => {
     if (net.mode !== "off") leaveRoom();
     busy = false;
@@ -949,7 +1030,7 @@ window.AbiCoop = (game) => {
     get guest() { return active() && !net.isHost; },
     get moving() { return moving; },
     spawnX: () => active() ? SPAWN[net.slot] : 0,
-    enter, update, separate, act, punch, struck, bent, pulled, want, help, ended, modal, render,
+    enter, reveal, update, separate, act, punch, struck, bent, pulled, want, help, ended, modal, render,
     canHelp: () => !!helpTarget()
   };
 };

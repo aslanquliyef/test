@@ -976,7 +976,7 @@ window.ElminRig = (() => {
       s.fold = null;
       if (!rigs.length) return;
       rigs[0].body.removeFromParent();
-      rigs[0].body.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+      rigs[0].body.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); else if (o.geometry) o.geometry.dispose(); });
     }
 
     function update(player, now) {
