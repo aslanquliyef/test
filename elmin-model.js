@@ -765,8 +765,9 @@ window.ElminRig = (() => {
     p.hip = [0, -0.035 - 0.035 * P + 0.03 * S, 0.01 * P];
     p.hipR = [-0.02 - 0.05 * P, 0, 0];
     p.chest = [lean + breath * 0.02, 0.05 * P * f.side, -0.03 * P * f.side + Math.sin(f.time * 47) * 0.004 * P];
-    const nod = ask * Math.sin(f.tap * 13);
-    p.head = [0.12 + 0.16 * P - 0.2 * S - 0.2 * ask + nod * 0.06, 0.07 * P * f.side - 0.12 * ask, Math.sin(f.time * 41) * 0.012 * P + 0.13 * ask];
+    const word = span(f.tap, 0.26, 0.38) * (1 - span(f.tap, 0.66, 0.82)) + span(f.tap, 1.4, 1.5) * (1 - span(f.tap, 1.76, 1.95));
+    const nod = ask * word * Math.sin(f.tap * 12);
+    p.head = [0.12 + 0.16 * P - 0.2 * S - 0.2 * ask + nod * 0.09, 0.07 * P * f.side - 0.12 * ask, Math.sin(f.time * 41) * 0.012 * P + 0.13 * ask];
     const shrug = 0.06 + 0.2 * P + 0.05 * S + 0.2 * ask;
     p.lift = [shrug, shrug];
     p.push = [0.2 + 0.25 * P, 0.2 + 0.25 * P];
@@ -881,7 +882,7 @@ window.ElminRig = (() => {
       f.tap += dt;
       const stuck = f.count < 4;
       const effort = gone ? 0 : span(f.tap, -0.04, 0.14) * (1 - 0.92 * (stuck ? span(f.tap, 0.24, 0.5) : span(f.tap, 0.62, 1.2)));
-      const ask = gone || !stuck ? 0 : span(f.tap, 0.26, 0.5) * (1 - span(f.tap, 0.98, 1.3));
+      const ask = gone || f.count !== 3 ? 0 : span(f.tap, 0.24, 0.46) * (1 - span(f.tap, 1.84, 2.2));
       f.power += (effort - f.power) * (1 - Math.exp(-dt * 18));
       f.ask += (ask - f.ask) * (1 - Math.exp(-dt * 12));
       if (!gone) {

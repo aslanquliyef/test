@@ -95,7 +95,6 @@
   loadClip("doorHit", ["door_hit.mp3"], 0.8);
   loadClip("doorBreak", ["door_break.mp3"], 0.8);
   loadClip("rebar", ["rebar.mp3"]);
-  loadClip("strain", ["strain.mp3"], 0.4);
   loadClip("neden", ["neden.mp3"], 0.25);
 
   function playClip(name, volume) {
@@ -125,29 +124,26 @@
     });
     foldParts = [];
   }
-  function playFoldPart(name, delay, length, volume) {
-    const clip = clips[name];
+  const BEND_GRUNT = 0.28;
+  function playFoldSound(asks, delay) {
+    stopFoldSound();
+    const clip = clips.neden;
     if (isMuted || !clip || !audioCtx) return;
     const at = audioCtx.currentTime + delay;
-    const end = at + Math.min(length, clip.buffer.duration - clip.offset);
+    const rest = clip.buffer.duration - clip.offset;
+    const end = at + (asks ? rest : Math.min(BEND_GRUNT, rest));
     const source = audioCtx.createBufferSource();
     const gain = audioCtx.createGain();
     source.buffer = clip.buffer;
     gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(volume, at + 0.006);
-    gain.gain.setValueAtTime(volume, end - 0.05);
+    gain.gain.linearRampToValueAtTime(1, at + 0.006);
+    gain.gain.setValueAtTime(1, end - 0.06);
     gain.gain.linearRampToValueAtTime(0, end);
     source.connect(gain);
     gain.connect(audioCtx.destination);
     source.start(at, clip.offset);
     source.stop(end);
     foldParts.push({ source, gain });
-  }
-  // One failed try: a short grunt, then "Abi, neden?"
-  function playFailedFold(delay) {
-    stopFoldSound();
-    playFoldPart("strain", delay, 0.28, 0.9);
-    playFoldPart("neden", delay + 0.26, 9, 1);
   }
 
   let struggleSource = null;
@@ -1399,16 +1395,13 @@
         player.rebarFailPower = 1.0;
 
         if (rebarStruggle.attempts <= 3) {
-          // First 3 attempts: the bundle only flexes and he asks "Abi, neden?"
           rebarStruggle.foldTarget = rebarStruggle.attempts * 0.06;
-          playFailedFold(0);
+          if (rebarStruggle.attempts === 3) player.rebarTapCd = 1.95;
         } else {
-          // Attempts 4-6: overpowers and folds the 5-rebar bundle in half with rebar.mp3!
           const step = rebarStruggle.attempts - 3; // 1, 2, 3
           rebarStruggle.foldTarget = Math.min(1, 0.18 + step * 0.28);
-          stopFoldSound();
-          playRebarSlice([0, 0.372, 0.538][Math.min(step, 3) - 1], 0.95);
         }
+        playFoldSound(rebarStruggle.attempts === 3, 0);
         shakeTime = 0.05;
         updateHUD();
         return;
@@ -1441,7 +1434,7 @@
         player.rebarFailShow = 0;
         player.rebarTimer = 0;
         player.rebarTapCd = 1.35;
-        playFailedFold(0.35);
+        playFoldSound(false, 0.35);
         showCallout(I18N[currentLang].foldFailPrompt);
       } else {
         rebarStruggle = { active: true, mode: "bend", progress: 0.12, target: 0.22 };
