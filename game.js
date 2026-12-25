@@ -4,15 +4,26 @@
   let currentLang = "az";
   let selectedMissionIdx = 0;
 
-  // --- WebAudio Procedural SFX ---
+  // --- WebAudio Procedural SFX, Background Music & Mute State ---
+  let isMuted = localStorage.getItem("abi_muted") === "1";
+  let isMusicMuted = localStorage.getItem("abi_bgm_muted") === "1";
+  const bgmAudio = new Audio("bgm.mp3");
+  bgmAudio.loop = true;
+  bgmAudio.volume = 0.08;
+  let bgmStarted = false;
+
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   let audioCtx = null;
   function ensureAudio() {
     if (!audioCtx && AudioCtx) audioCtx = new AudioCtx();
     if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    if (!bgmStarted && !isMuted && !isMusicMuted) {
+      bgmStarted = true;
+      bgmAudio.play().catch(() => { bgmStarted = false; });
+    }
   }
   function playTone(freq, endFreq, dur, type = "sine", vol = 0.25) {
-    if (!audioCtx) return;
+    if (isMuted || !audioCtx) return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = type;
@@ -28,6 +39,11 @@
   const sfx = {
     melonPoke: () => { playTone(260, 95, 0.14, "triangle", 0.32); playTone(540, 180, 0.09, "sine", 0.22); },
     melonPop: () => { playTone(320, 75, 0.24, "sawtooth", 0.38); playTone(760, 200, 0.16, "sine", 0.24); },
+    waterSplash: () => {
+      playTone(480, 920, 0.14, "sine", 0.25);
+      setTimeout(() => playTone(680, 220, 0.22, "triangle", 0.22), 45);
+      setTimeout(() => playTone(340, 140, 0.18, "sine", 0.18), 95);
+    },
     fist: () => { playTone(140, 38, 0.28, "sawtooth", 0.4); },
     whoosh: () => { playTone(260, 110, 0.14, "sine", 0.1); },
     shatter: () => { playTone(240, 45, 0.32, "square", 0.35); playTone(110, 30, 0.35, "sawtooth", 0.3); },
@@ -79,8 +95,11 @@
   loadClip("doorHit", ["door_hit.mp3"], 0.8);
   loadClip("doorBreak", ["door_break.mp3"], 0.8);
   loadClip("rebar", ["rebar.mp3"]);
+  loadClip("strain", ["strain.mp3"]);
+  loadClip("neden", ["neden.mp3"], 0.25);
 
   function playClip(name, volume) {
+    if (isMuted) return false;
     const clip = clips[name];
     if (!clip || !audioCtx) return false;
     const now = audioCtx.currentTime;
@@ -93,6 +112,33 @@
     gain.connect(audioCtx.destination);
     source.start(now, clip.offset);
     return true;
+  }
+
+  let struggleSource = null;
+  function playRebarSlice(startFrac, durSec) {
+    if (isMuted || !audioCtx) return;
+    const clip = clips.rebar;
+    if (!clip) return;
+    if (struggleSource) {
+      try { struggleSource.stop(); } catch (_) {}
+      struggleSource = null;
+    }
+    const now = audioCtx.currentTime;
+    const offset = Math.min(clip.buffer.duration - 0.08, Math.max(0, startFrac * clip.buffer.duration));
+    const playDur = Math.min(durSec, clip.buffer.duration - offset);
+    if (playDur <= 0.02) return;
+
+    const source = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    source.buffer = clip.buffer;
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(1.1, now + 0.015);
+    gain.gain.setValueAtTime(1.1, now + Math.max(0.02, playDur - 0.05));
+    gain.gain.linearRampToValueAtTime(0, now + playDur);
+    source.connect(gain);
+    gain.connect(audioCtx.destination);
+    source.start(now, offset, playDur);
+    struggleSource = source;
   }
 
   function playRebarAudio() {
@@ -108,6 +154,7 @@
   }
 
   function playAbiVoice() {
+    if (isMuted) return;
     if (playClip("abi", 0.9)) return;
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -262,6 +309,7 @@
   let melons = [];
   let doors = [];
   let concretes = [];
+  let waterJugs = [];
   let rebarPickups = [];
   let droppedRebars = [];
   let particles = [];
@@ -269,6 +317,8 @@
   let truckObj = null;
   let towRope = null;
   let missionProgress = {};
+  let missionTimer = null;
+  let rebarStruggle = { active: false, progress: 0, target: 0 };
   let score = 0;
   let shakeTime = 0;
   let pendingHits = [];
@@ -805,8 +855,8 @@
     d.panelGroup.add(AbiWorld.doorHole(hitIndex));
   }
 
-  function spawnConcrete(pos) {
-    const c = { group: AbiWorld.concrete(), pos: pos.clone(), hits: 0, maxHits: 2, wobble: 0, broken: false };
+  function spawnConcrete(pos, tier = 2) {
+    const c = { group: AbiWorld.concrete(tier), pos: pos.clone(), hits: 0, maxHits: tier, tier, wobble: 0, broken: false };
     c.group.position.copy(pos);
     worldGroup.add(c.group);
     AbiWorld.solid(pos.x, pos.z, 0.95, 0.6, () => !c.broken);
@@ -817,12 +867,20 @@
     AbiWorld.concreteCracks(c.group);
   }
 
-  function spawnRebarPickup(pos) {
-    const g = AbiWorld.pickup();
+  function spawnWaterJug(pos) {
+    const j = AbiWorld.waterJug();
+    j.group.position.copy(pos);
+    worldGroup.add(j.group);
+    AbiWorld.solid(pos.x, pos.z, 0.6, 0.6);
+    waterJugs.push({ ...j, pos: pos.clone(), broken: false });
+  }
+
+  function spawnRebarPickup(pos, thick = false, unbendable = false) {
+    const g = AbiWorld.pickup(thick);
     g.position.copy(pos);
     g.rotation.y = pos.x * 0.4;
     worldGroup.add(g);
-    rebarPickups.push({ group: g, pos: pos.clone(), collected: false });
+    rebarPickups.push({ group: g, pos: pos.clone(), thick, unbendable, collected: false });
   }
 
   function spawnHeavyTruck(pos) {
@@ -851,6 +909,36 @@
       vel: new THREE.Vector3(fwd.x * 2.6, 1.2, fwd.z * 2.6),
       rotVel: (Math.random() - 0.5) * 6,
       landed: false
+    });
+  }
+
+  function spawnDroppedFoldedBundle(pos, fwd) {
+    const g = ElminRig.foldedBundle(rustyRebarMat);
+    const hand = ElminRig.handPoint(new THREE.Vector3());
+    g.position.copy(hand || pos.clone().add(new THREE.Vector3(0, 2.0, 0))).addScaledVector(fwd, 0.45);
+    g.rotation.set(0, -player.root.rotation.y, 0);
+    worldGroup.add(g);
+    droppedRebars.push({
+      mesh: g,
+      vel: new THREE.Vector3(fwd.x * 2.4, 1.1, fwd.z * 2.4),
+      rotVel: (Math.random() - 0.5) * 3,
+      landed: false,
+      flat: true
+    });
+  }
+
+  function spawnDroppedStraightRebar(pos, fwd) {
+    const g = ElminRig.straightRebar(rustyRebarMat);
+    const hand = ElminRig.handPoint(new THREE.Vector3());
+    g.position.copy(hand || pos.clone().add(new THREE.Vector3(0, 2.0, 0))).addScaledVector(fwd, 0.4);
+    g.rotation.set(0, -player.root.rotation.y, 0);
+    worldGroup.add(g);
+    droppedRebars.push({
+      mesh: g,
+      vel: new THREE.Vector3(fwd.x * 2.2, 1.0, fwd.z * 2.2),
+      rotVel: (Math.random() - 0.5) * 3,
+      landed: false,
+      flat: true
     });
   }
 
@@ -896,9 +984,33 @@
     document.getElementById("hud-hp-bar").style.width = hpPct + "%";
     document.getElementById("hud-hp-val").textContent = Math.ceil(player.hp);
 
-    const rebarPct = Math.min(100, (player.rebarCharges / 3) * 100);
+    const totalRebars = player.rebarCharges + player.thickRebarCharges;
+    const rebarPct = Math.min(100, (totalRebars / 3) * 100);
     document.getElementById("hud-rebar-bar").style.width = rebarPct + "%";
-    document.getElementById("hud-rebar-val").textContent = player.rebarCharges;
+    document.getElementById("hud-rebar-val").textContent = player.thickRebarCharges > 0
+      ? `${player.rebarCharges} + ${player.thickRebarCharges}★`
+      : totalRebars;
+
+    const timerBox = document.getElementById("hud-timer-box");
+    if (missionTimer !== null) {
+      timerBox.classList.remove("hidden");
+      document.getElementById("hud-timer-lbl").textContent = t.timerLabel;
+      document.getElementById("hud-timer-val").textContent = Math.max(0, Math.ceil(missionTimer));
+      timerBox.classList.toggle("urgent", missionTimer <= 15);
+    } else {
+      timerBox.classList.add("hidden");
+    }
+
+    const struggleEl = document.getElementById("struggle-wrap");
+    if (rebarStruggle.active) {
+      struggleEl.classList.remove("hidden");
+      const isFail = rebarStruggle.mode === "foldFail";
+      document.getElementById("struggle-lbl").textContent = isFail ? t.foldFailPrompt : t.strugglePrompt;
+      const pct = isFail ? (rebarStruggle.foldProg || 0) : rebarStruggle.progress;
+      document.getElementById("struggle-fill").style.width = Math.min(100, pct * 100) + "%";
+    } else {
+      struggleEl.classList.add("hidden");
+    }
 
     const pill = document.getElementById("rebar-active-pill");
     pill.textContent = t.rebarActive;
@@ -912,11 +1024,21 @@
     const rows = [];
     if (selectedMissionIdx === 0) {
       rows.push([m.objMelons, `${missionProgress.melons}/${missionProgress.melonsTotal}`, missionProgress.melons >= missionProgress.melonsTotal]);
+      rows.push([m.objJugs, `${missionProgress.jugs}/${missionProgress.jugsTotal}`, missionProgress.jugs >= missionProgress.jugsTotal]);
       rows.push([m.objDoors, `${missionProgress.doors}/${missionProgress.doorsTotal}`, missionProgress.doors >= missionProgress.doorsTotal]);
     } else if (selectedMissionIdx === 1) {
-      rows.push([m.objRebars, `${missionProgress.rebarsUsed}/1`, missionProgress.rebarsUsed >= 1]);
+      rows.push([m.objRebars, `${missionProgress.rebarsUsed}/${missionProgress.rebarsTotal}`, missionProgress.rebarsUsed >= missionProgress.rebarsTotal]);
+      rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
+    } else if (selectedMissionIdx === 2) {
+      rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
+      rows.push([m.objTruck, `${Math.floor(truckObj ? truckObj.progress : 0)}%`, truckObj && truckObj.pulled]);
+    } else if (selectedMissionIdx === 3) {
+      rows.push([m.objMelons, `${missionProgress.melons}/${missionProgress.melonsTotal}`, missionProgress.melons >= missionProgress.melonsTotal]);
+      rows.push([m.objJugs, `${missionProgress.jugs}/${missionProgress.jugsTotal}`, missionProgress.jugs >= missionProgress.jugsTotal]);
+      rows.push([m.objRebars, `${missionProgress.rebarsUsed}/${missionProgress.rebarsTotal}`, missionProgress.rebarsUsed >= missionProgress.rebarsTotal]);
       rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
     } else {
+      rows.push([m.objRebars, `${missionProgress.rebarsUsed}/${missionProgress.rebarsTotal}`, missionProgress.rebarsUsed >= missionProgress.rebarsTotal]);
       rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
       rows.push([m.objTruck, `${Math.floor(truckObj ? truckObj.progress : 0)}%`, truckObj && truckObj.pulled]);
     }
@@ -939,12 +1061,15 @@
     melons = [];
     doors = [];
     concretes = [];
+    waterJugs = [];
     rebarPickups = [];
     droppedRebars = [];
     particles = [];
     shockwaves = [];
     truckObj = null;
     towRope = null;
+    missionTimer = idx === 3 ? 90 : null;
+    rebarStruggle = { active: false, progress: 0, target: 0 };
 
     pendingHits = [];
     closeUp = 0;
@@ -966,6 +1091,13 @@
       hp: 120, maxHp: 120,
       speed: 4.6,
       rebarCharges: idx === 0 ? 1 : 0,
+      thickRebarCharges: 0,
+      thickQueue: [],
+      rebarFailMode: false,
+      rebarFailPower: 0,
+      rebarFailProgress: 0,
+      rebarFailDropped: false,
+      rebarTapCd: 0,
       rebarTimer: 0,
       rebarAnimTimer: 0,
       attackTimer: 0,
@@ -977,32 +1109,66 @@
     syncCameraModeVisuals();
 
     if (idx === 0) {
-      // MISSION 1: Bazaar & Neighborhood
+      // MISSION 1: Bazaar & Neighborhood (Melons + Water Jugs + 3-Hit Doors)
       [[-6, 6], [6, 6], [-9, -2], [9, -2], [0, -10]].forEach(([x, z]) => spawnWatermelon(new THREE.Vector3(x, 0, z)));
+      [[-3, 8], [3, 8], [0, -3]].forEach(([x, z]) => spawnWaterJug(new THREE.Vector3(x, 0, z)));
       spawnDoor(new THREE.Vector3(-4, 0, 0));
       spawnDoor(new THREE.Vector3(4, 0, -6));
       missionProgress = {
         melons: 0, melonsTotal: 5,
+        jugs: 0, jugsTotal: 3,
         doors: 0, doorsTotal: 2
       };
     } else if (idx === 1) {
-      // MISSION 2: Construction Site
-      [[-10, 8], [10, 2], [0, -6]].forEach(([x, z]) => spawnRebarPickup(new THREE.Vector3(x, 0, z)));
-      [[-5, 3], [5, 3], [-5, -5], [5, -5]].forEach(([x, z]) => spawnConcrete(new THREE.Vector3(x, 0, z)));
-      // Decorative crane pillars
+      // MISSION 2: Construction Site (1 Unbendable + 2 Bendable Thick Rebars + 2/3-Hit Concrete)
+      spawnRebarPickup(new THREE.Vector3(-10, 0, 8), true, true);
+      spawnRebarPickup(new THREE.Vector3(10, 0, 2), true, false);
+      spawnRebarPickup(new THREE.Vector3(0, 0, -6), true, false);
+      spawnConcrete(new THREE.Vector3(-5, 0, 3), 2);
+      spawnConcrete(new THREE.Vector3(5, 0, 3), 2);
+      spawnConcrete(new THREE.Vector3(-5, 0, -5), 3);
+      spawnConcrete(new THREE.Vector3(5, 0, -5), 3);
       missionProgress = {
-        rebarsUsed: 0,
+        rebarsUsed: 0, rebarsTotal: 1,
         concretes: 0, concretesTotal: 4
       };
-    } else {
-      // MISSION 3: Freight Terminal (Smash Barriers + Pull Heavy Truck)
-      spawnRebarPickup(new THREE.Vector3(-7, 0, 8));
-      spawnRebarPickup(new THREE.Vector3(7, 0, 8));
-      spawnConcrete(new THREE.Vector3(-4, 0, 4));
-      spawnConcrete(new THREE.Vector3(4, 0, 4));
+    } else if (idx === 2) {
+      // MISSION 3: Freight Terminal (1 Unbendable + 1 Bendable Thick Rebar + 3/4-Hit Concrete + Truck)
+      spawnRebarPickup(new THREE.Vector3(-7, 0, 8), true, true);
+      spawnRebarPickup(new THREE.Vector3(7, 0, 8), true, false);
+      spawnConcrete(new THREE.Vector3(-5, 0, 4), 3);
+      spawnConcrete(new THREE.Vector3(0, 0, 4), 4);
+      spawnConcrete(new THREE.Vector3(5, 0, 4), 3);
       truckObj = spawnHeavyTruck(new THREE.Vector3(0, 0, -2));
       missionProgress = {
-        concretes: 0, concretesTotal: 2
+        concretes: 0, concretesTotal: 3
+      };
+    } else if (idx === 3) {
+      // MISSION 4: Pehlevan Arena (90s Timed Show: Melons + Jugs + 1 Unbendable + 1 Bendable Thick Rebar + 3-Hit Concrete)
+      [[-7, 6], [7, 6], [-8, -5], [8, -5]].forEach(([x, z]) => spawnWatermelon(new THREE.Vector3(x, 0, z)));
+      [[-4, 8], [4, 8], [-4, -1], [4, -1]].forEach(([x, z]) => spawnWaterJug(new THREE.Vector3(x, 0, z)));
+      spawnRebarPickup(new THREE.Vector3(0, 0, 8), true, true);
+      spawnRebarPickup(new THREE.Vector3(0, 0, -9), true, false);
+      spawnConcrete(new THREE.Vector3(-6, 0, -10), 3);
+      spawnConcrete(new THREE.Vector3(0, 0, -12), 3);
+      spawnConcrete(new THREE.Vector3(6, 0, -10), 3);
+      missionProgress = {
+        melons: 0, melonsTotal: 4,
+        jugs: 0, jugsTotal: 4,
+        rebarsUsed: 0, rebarsTotal: 1,
+        concretes: 0, concretesTotal: 3
+      };
+    } else {
+      // MISSION 5: Final Trial (1 Unbendable + 1 Bendable Thick Rebar + 4-Hit Concrete + Extra-Heavy Rig)
+      spawnRebarPickup(new THREE.Vector3(-8, 0, 9), true, true);
+      spawnRebarPickup(new THREE.Vector3(8, 0, 9), true, false);
+      spawnConcrete(new THREE.Vector3(-5, 0, 4), 4);
+      spawnConcrete(new THREE.Vector3(0, 0, 5), 4);
+      spawnConcrete(new THREE.Vector3(5, 0, 4), 4);
+      truckObj = spawnHeavyTruck(new THREE.Vector3(0, 0, -2));
+      missionProgress = {
+        rebarsUsed: 0, rebarsTotal: 1,
+        concretes: 0, concretesTotal: 3
       };
     }
 
@@ -1018,7 +1184,7 @@
   }
 
   function doFingerBurst() {
-    if (gameState !== "playing" || player.fingerCd > 0) return;
+    if (gameState !== "playing" || rebarStruggle.active || player.rebarAnimTimer > 0 || player.fingerCd > 0) return;
     ensureAudio();
     player.fingerCd = 0.28;
     player.attackTimer = 0.28;
@@ -1075,7 +1241,7 @@
   }
 
   function doHeavyFist() {
-    if (gameState !== "playing" || player.fistCd > 0) return;
+    if (gameState !== "playing" || rebarStruggle.active || player.rebarAnimTimer > 0 || player.fistCd > 0) return;
     ensureAudio();
     player.fistCd = 0.65;
     player.attackTimer = 0.58;
@@ -1092,11 +1258,13 @@
     const dmg = player.rebarTimer > 0 ? 68 : 35;
 
     let hitSomething = false;
+    let hitDustTarget = false;
 
     // Smash Doors (3 punches: first 2 create cracked holes in center, 3rd shatters!)
     doors.forEach(d => {
       if (!d.broken && d.pos.distanceTo(hitCenter) < 3.2) {
         hitSomething = true;
+        hitDustTarget = true;
         d.hits++;
         d.wobble = 0.35;
         const woodCenter = d.pos.clone().add(new THREE.Vector3(0, 2.6, 0));
@@ -1122,11 +1290,28 @@
       }
     });
 
-    // Shatter Concrete (2 punches: 1st cracks, 2nd shatters with door_break sound!)
+    // Smash 19L Water Jugs (1-hit blue water splash, NO stone dust effect!)
+    waterJugs.forEach(j => {
+      if (!j.broken && j.pos.distanceTo(hitCenter) < 2.7) {
+        hitSomething = true;
+        j.broken = true;
+        j.jugParts.forEach(p => { p.visible = false; });
+        missionProgress.jugs = (missionProgress.jugs || 0) + 1;
+        score += 150;
+        shakeTime = 0.08;
+        playDoorBreakAudio();
+        const jugCenter = j.pos.clone().add(new THREE.Vector3(0, 1.35, 0));
+        spawnBurst(jugCenter, 0x2ec4ff, 36, 10);
+        showCallout(I18N[currentLang].calloutJug);
+      }
+    });
+
+    // Shatter Concrete (2, 3, or 4 punches depending on tier)
     concretes.forEach(c => {
       if (!c.broken && c.pos.distanceTo(hitCenter) < 3.0) {
         hitSomething = true;
-        c.hits++;
+        hitDustTarget = true;
+        c.hits = Math.min(c.maxHits, c.hits + 1);
         c.wobble = 0.28;
         const blockCenter = c.pos.clone().add(new THREE.Vector3(0, 0.7, 0));
 
@@ -1140,19 +1325,19 @@
           c.broken = true;
           c.group.visible = false;
           missionProgress.concretes++;
-          score += 250;
+          score += 250 + c.maxHits * 50;
           shakeTime = 0.24;
           playDoorBreakAudio();
           spawnBurst(blockCenter, 0x8d99ae, 28, 10);
           spawnBurst(blockCenter, 0x5c626d, 12, 8);
-          showCallout(I18N[currentLang].calloutConcrete);
+          showCallout(`${I18N[currentLang].calloutConcrete} (${c.maxHits}/${c.maxHits})`);
         }
       }
     });
 
-    if (hitSomething) {
+    if (hitDustTarget) {
       spawnShockwave(hitCenter, player.rebarTimer > 0 ? 0xffc43d : 0xd90429);
-    } else {
+    } else if (!hitSomething) {
       sfx.whoosh();
     }
     updateHUD();
@@ -1161,16 +1346,82 @@
   const REBAR_ANIM_DURATION = 5.9;
 
   function doRebarWrap() {
-    if (gameState !== "playing" || player.rebarAnimTimer > 0) return;
+    if (gameState !== "playing") return;
     ensureAudio();
-    if (player.rebarCharges <= 0) {
+
+    // If currently struggling with a Thick Rebar, enforce 1s cooldown between [L] clicks (no spam!)
+    if (rebarStruggle.active) {
+      if ((player.rebarTapCd || 0) > 0) return;
+      player.rebarTapCd = 1.0;
+
+      if (rebarStruggle.mode === "foldFail") {
+        if (rebarStruggle.giveUpTimer > 0) return;
+        rebarStruggle.attempts++;
+        rebarStruggle.power = 1.0;
+        player.rebarFailPower = 1.0;
+
+        if (rebarStruggle.attempts <= 3) {
+          // First 3 attempts: resists folding, plays "Abi? Neden?"
+          rebarStruggle.foldTarget = rebarStruggle.attempts * 0.06;
+          if (rebarStruggle.attempts === 2) playClip("neden", 1.0);
+          else playClip("strain", 0.9);
+        } else {
+          // Attempts 4-6: overpowers and folds the 5-rebar bundle in half with rebar.mp3!
+          const step = rebarStruggle.attempts - 3; // 1, 2, 3
+          rebarStruggle.foldTarget = Math.min(1, 0.18 + step * 0.28);
+          playRebarSlice((step - 1) * 0.28, 0.95);
+        }
+        shakeTime = 0.05;
+        updateHUD();
+        return;
+      }
+
+      rebarStruggle.target = Math.min(1, rebarStruggle.target + 0.18);
+      playRebarSlice(rebarStruggle.progress * 0.88, 0.85);
+      shakeTime = 0.04;
+      updateHUD();
+      return;
+    }
+
+    if (player.rebarAnimTimer > 0) return;
+    if (player.thickRebarCharges <= 0 && player.rebarCharges <= 0) {
       showCallout(I18N[currentLang].calloutNoRebar);
       return;
     }
-    player.rebarCharges--;
-    player.rebarAnimTimer = REBAR_ANIM_DURATION;
-    player.rebarDropped = false;
-    player.rebarTimer = 10.0 + REBAR_ANIM_DURATION;
+
+    const isThick = player.thickRebarCharges > 0;
+    if (isThick) {
+      player.thickRebarCharges--;
+      player.rebarTapCd = 1.0;
+      const isUnbendable = player.thickQueue.length ? player.thickQueue.shift() : false;
+      if (isUnbendable) {
+        rebarStruggle = { active: true, mode: "foldFail", attempts: 1, maxAttempts: 6, power: 1.0, foldProg: 0.04, foldTarget: 0.06, giveUpTimer: 0 };
+        player.rebarFailMode = true;
+        player.rebarFailPower = 1.0;
+        player.rebarFailProgress = 0.04;
+        player.rebarFailDropped = false;
+        player.rebarTimer = 0;
+        playClip("neden", 1.0);
+        showCallout(I18N[currentLang].foldFailPrompt);
+      } else {
+        rebarStruggle = { active: true, mode: "bend", progress: 0.12, target: 0.22 };
+        player.rebarAnimTimer = REBAR_ANIM_DURATION * 0.88;
+        player.rebarDropped = false;
+        player.rebarTimer = 0;
+        playRebarSlice(0.0, 0.85);
+        showCallout(I18N[currentLang].strugglePrompt);
+      }
+    } else {
+      player.rebarCharges--;
+      player.rebarAnimTimer = REBAR_ANIM_DURATION;
+      player.rebarDropped = false;
+      player.rebarTimer = 10.0 + REBAR_ANIM_DURATION;
+      missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
+      playRebarAudio();
+      spawnShockwave(player.root.position, 0xb55428);
+      showCallout(I18N[currentLang].calloutRebar);
+    }
+
     player.rebarArmCoil.visible = true;
     player.rebarArmCoil.position.set(0, 0, 0);
     player.rebarTailPivot.visible = true;
@@ -1181,22 +1432,19 @@
     fpRig.fpRebarTailPivot.visible = true;
     fpRig.fpRebarTailPivot.scale.set(1.4, 1, 1);
     fpRig.fpRebarRings.forEach(r => { r.visible = false; });
-    if (selectedMissionIdx === 1) missionProgress.rebarsUsed++;
-    playRebarAudio();
-    spawnShockwave(player.root.position, 0xb55428);
-    showCallout(I18N[currentLang].calloutRebar);
     updateHUD();
   }
 
   function doPullAction() {
-    if (gameState !== "playing" || !truckObj || truckObj.progress >= 100) return;
+    if (gameState !== "playing" || rebarStruggle.active || !truckObj || truckObj.progress >= 100) return;
     if (player.rebarAnimTimer > 0 || player.pullTimer > 0.15) return;
     if (player.root.position.distanceTo(truckObj.group.position) < 7.5) {
       ensureAudio();
       const hook = truckObj.group.position.clone().add(truckObj.hook);
       if (cameraMode === "3p") player.root.rotation.y = Math.atan2(hook.x - player.root.position.x, hook.z - player.root.position.z);
       player.pullTimer = 0.6;
-      truckObj.progress = Math.min(100, truckObj.progress + 12);
+      const pullStep = selectedMissionIdx === 4 ? 8 : 12;
+      truckObj.progress = Math.min(100, truckObj.progress + pullStep);
       sfx.pull();
       shakeTime = 0.08;
       updateHUD();
@@ -1228,12 +1476,22 @@
     let won = false;
     if (selectedMissionIdx === 0) {
       won = missionProgress.melons >= missionProgress.melonsTotal &&
+        missionProgress.jugs >= missionProgress.jugsTotal &&
         missionProgress.doors >= missionProgress.doorsTotal;
     } else if (selectedMissionIdx === 1) {
-      won = missionProgress.rebarsUsed >= 1 &&
+      won = missionProgress.rebarsUsed >= missionProgress.rebarsTotal &&
+        missionProgress.concretes >= missionProgress.concretesTotal;
+    } else if (selectedMissionIdx === 2) {
+      won = missionProgress.concretes >= missionProgress.concretesTotal &&
+        truckObj && truckObj.pulled;
+    } else if (selectedMissionIdx === 3) {
+      won = missionProgress.melons >= missionProgress.melonsTotal &&
+        missionProgress.jugs >= missionProgress.jugsTotal &&
+        missionProgress.rebarsUsed >= missionProgress.rebarsTotal &&
         missionProgress.concretes >= missionProgress.concretesTotal;
     } else {
-      won = missionProgress.concretes >= missionProgress.concretesTotal &&
+      won = missionProgress.rebarsUsed >= missionProgress.rebarsTotal &&
+        missionProgress.concretes >= missionProgress.concretesTotal &&
         truckObj && truckObj.pulled;
     }
     if (won) {
@@ -1275,7 +1533,7 @@
     if (k === "v") toggleCameraMode();
     if (k === "e" || k === "1" || k === "j") doFingerBurst();
     if (k === "2" || k === "k" || k === " ") { e.preventDefault(); doHeavyFist(); }
-    if (k === "3" || k === "l") doRebarWrap();
+    if ((k === "3" || k === "l") && !e.repeat) doRebarWrap();
     if (k === "q") doPullAction();
   });
   window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
@@ -1393,6 +1651,47 @@
   document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
   document.getElementById("btn-fullscreen-menu").addEventListener("click", toggleFullscreen);
 
+  function updateSoundLabels() {
+    const t = I18N[currentLang];
+    const lbl = isMuted ? t.soundOffBtn : t.soundOnBtn;
+    const mLbl = (isMuted || isMusicMuted) ? t.musicOffBtn : t.musicOnBtn;
+    const s1 = document.getElementById("btn-sound");
+    const s2 = document.getElementById("btn-sound-menu");
+    const m1 = document.getElementById("btn-music");
+    const m2 = document.getElementById("btn-music-menu");
+    if (s1) s1.textContent = lbl;
+    if (s2) s2.textContent = lbl;
+    if (m1) m1.textContent = mLbl;
+    if (m2) m2.textContent = mLbl;
+  }
+  function syncBgmState() {
+    if (isMuted || isMusicMuted) {
+      bgmAudio.pause();
+    } else if (bgmStarted) {
+      bgmAudio.play().catch(() => {});
+    } else {
+      bgmStarted = true;
+      bgmAudio.play().catch(() => { bgmStarted = false; });
+    }
+  }
+  function toggleSound() {
+    isMuted = !isMuted;
+    localStorage.setItem("abi_muted", isMuted ? "1" : "0");
+    if (isMuted && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    syncBgmState();
+    updateSoundLabels();
+  }
+  function toggleMusic() {
+    isMusicMuted = !isMusicMuted;
+    localStorage.setItem("abi_bgm_muted", isMusicMuted ? "1" : "0");
+    syncBgmState();
+    updateSoundLabels();
+  }
+  document.getElementById("btn-sound").addEventListener("click", toggleSound);
+  document.getElementById("btn-sound-menu").addEventListener("click", toggleSound);
+  document.getElementById("btn-music").addEventListener("click", toggleMusic);
+  document.getElementById("btn-music-menu").addEventListener("click", toggleMusic);
+
   function bindActionBtn(id, fn) {
     const el = document.getElementById(id);
     el.addEventListener("touchstart", (e) => { e.preventDefault(); fn(); }, { passive: false });
@@ -1456,6 +1755,7 @@
     });
 
     updateFullscreenLabels();
+    updateSoundLabels();
     if (player) updateHUD();
   }
 
@@ -1497,8 +1797,8 @@
       addModalBtn(t.resumeBtn, "btn-primary", () => togglePause());
       addModalBtn(t.restartBtn, "btn-secondary", () => {
         overlay.classList.add("hidden");
-        loadMission(selectedMissionIdx);
         gameState = "playing";
+        loadMission(selectedMissionIdx);
       });
       addModalBtn(t.menuBtn, "btn-secondary", returnToMenu);
     } else if (mode === "gameover") {
@@ -1506,19 +1806,19 @@
       descEl.textContent = t.gameOverDesc;
       addModalBtn(t.restartBtn, "btn-primary", () => {
         overlay.classList.add("hidden");
-        loadMission(selectedMissionIdx);
         gameState = "playing";
+        loadMission(selectedMissionIdx);
       });
       addModalBtn(t.menuBtn, "btn-secondary", returnToMenu);
     } else if (mode === "victory") {
-      const hasNext = selectedMissionIdx < 2;
+      const hasNext = selectedMissionIdx < 4;
       titleEl.textContent = hasNext ? t.victoryTitle : t.allClearTitle;
       descEl.textContent = (hasNext ? "" : t.allClearDesc + " ") + `${t.scoreLabel}: ${score}`;
       if (hasNext) {
         addModalBtn(t.nextMissionBtn, "btn-primary", () => {
           overlay.classList.add("hidden");
-          loadMission(selectedMissionIdx + 1);
           gameState = "playing";
+          loadMission(selectedMissionIdx + 1);
         });
       }
       addModalBtn(t.menuBtn, "btn-secondary", returnToMenu);
@@ -1564,6 +1864,63 @@
       // Cooldowns & timers
       player.fingerCd = Math.max(0, player.fingerCd - dt);
       player.fistCd = Math.max(0, player.fistCd - dt);
+      player.rebarTapCd = Math.max(0, (player.rebarTapCd || 0) - dt);
+      if (missionTimer !== null) {
+        const prevSec = Math.ceil(missionTimer);
+        missionTimer = Math.max(0, missionTimer - dt);
+        if (Math.ceil(missionTimer) !== prevSec) updateHUD();
+        if (missionTimer <= 0) {
+          gameState = "gameover";
+          openModal("gameover");
+          return;
+        }
+      }
+      if (rebarStruggle.active) {
+        if (rebarStruggle.mode === "foldFail") {
+          if (rebarStruggle.giveUpTimer > 0) {
+            rebarStruggle.giveUpTimer -= dt;
+            rebarStruggle.power = Math.max(0, rebarStruggle.power - dt * 3);
+            player.rebarFailPower = rebarStruggle.power;
+            if (rebarStruggle.giveUpTimer <= 0) {
+              rebarStruggle.active = false;
+              player.rebarFailMode = false;
+              player.rebarFailPower = 0;
+              player.rebarFailProgress = 0;
+              updateHUD();
+            }
+          } else {
+            // Smoothly fold the 5-rebar bundle over 5-6 attempts (1s cooldown between L taps)
+            rebarStruggle.power = Math.max(0.1, rebarStruggle.power - dt * 1.3);
+            rebarStruggle.foldProg += (rebarStruggle.foldTarget - rebarStruggle.foldProg) * (1 - Math.exp(-dt * 5.5));
+            player.rebarFailPower = rebarStruggle.power;
+            player.rebarFailProgress = rebarStruggle.foldProg;
+            document.getElementById("struggle-fill").style.width = Math.min(100, rebarStruggle.foldProg * 100) + "%";
+            if (rebarStruggle.attempts >= rebarStruggle.maxAttempts && rebarStruggle.foldProg >= 0.96) {
+              rebarStruggle.giveUpTimer = 1.25;
+              player.rebarFailDropped = true;
+              sfx.rebar();
+              spawnDroppedFoldedBundle(player.root.position, getForwardVec());
+              showCallout(I18N[currentLang].calloutUnbendable);
+            }
+          }
+        } else {
+          // Thick Rebar holds its current bend when you pause tapping [L] (no unbending!)
+          rebarStruggle.progress += (rebarStruggle.target - rebarStruggle.progress) * (1 - Math.exp(-dt * 6));
+          player.rebarAnimTimer = REBAR_ANIM_DURATION * (1 - rebarStruggle.progress * 0.88);
+          document.getElementById("struggle-fill").style.width = Math.min(100, rebarStruggle.progress * 100) + "%";
+          if (rebarStruggle.progress >= 0.96) {
+            rebarStruggle.active = false;
+            player.rebarAnimTimer = REBAR_ANIM_DURATION * 0.12;
+            player.rebarTimer = 20.0;
+            missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
+            score += 350;
+            playRebarSlice(0.86, 1.0);
+            spawnShockwave(player.root.position, 0xffc43d);
+            showCallout(I18N[currentLang].calloutThickRebar);
+            updateHUD();
+          }
+        }
+      }
       if (player.rebarTimer > 0) {
         player.rebarTimer -= dt;
         if (player.rebarTimer <= 0) {
@@ -1586,7 +1943,10 @@
       let mx = 0, mz = 0;
       let moving = false;
       const hasJoy = Math.hypot(joyVec.x, joyVec.y) > 0.12;
-      if (cameraMode === "1p") {
+      if (rebarStruggle.active) {
+        // Lock movement while thick rebar is half-bent on the arm
+        mx = 0; mz = 0; moving = false;
+      } else if (cameraMode === "1p") {
         // Keyboard turn fallback in 1P mode
         if (keys["arrowleft"]) fpYaw += 2.2 * dt;
         if (keys["arrowright"]) fpYaw -= 2.2 * dt;
@@ -1643,7 +2003,9 @@
 
       // Arm attack / rebar bend / walk animations (3P + 1P)
       if (player.rebarAnimTimer > 0) {
-        player.rebarAnimTimer = Math.max(0, player.rebarAnimTimer - dt);
+        if (!rebarStruggle.active) {
+          player.rebarAnimTimer = Math.max(0, player.rebarAnimTimer - dt);
+        }
         const prog = 1 - player.rebarAnimTimer / REBAR_ANIM_DURATION; // 0 -> 1 over 5.9s
         setIndexFingerExtended(false);
 
@@ -1848,15 +2210,22 @@
         }
       });
 
-      // Rebar Pickup collision
+      // Rebar Pickup collision (normal + thick hard-to-bend rebar)
       rebarPickups.forEach(r => {
         if (!r.collected) {
-          r.group.userData.ring.material.opacity = 0.35 + Math.sin(now * 0.004) * 0.2;
+          r.group.userData.ring.material.opacity = (r.thick ? 0.55 : 0.35) + Math.sin(now * (r.thick ? 0.008 : 0.004)) * 0.22;
           if (r.pos.distanceTo(player.root.position) < 2.0) {
             r.collected = true;
             r.group.visible = false;
-            player.rebarCharges = Math.min(3, player.rebarCharges + 1);
-            score += 100;
+            if (r.thick) {
+              player.thickRebarCharges = Math.min(3, player.thickRebarCharges + 1);
+              player.thickQueue.push(!!r.unbendable);
+              score += 150;
+              showCallout(I18N[currentLang].calloutThickPicked);
+            } else {
+              player.rebarCharges = Math.min(3, player.rebarCharges + 1);
+              score += 100;
+            }
             sfx.rebar();
             updateHUD();
           }
@@ -1952,7 +2321,7 @@
             sfx.rebar();
           } else {
             dr.landed = true;
-            dr.mesh.rotation.set(0, dr.mesh.rotation.y, Math.PI / 2);
+            dr.mesh.rotation.set(0, dr.mesh.rotation.y, dr.flat ? 0 : Math.PI / 2);
           }
         }
       });

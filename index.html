@@ -265,7 +265,7 @@
     }
     #callout.show { opacity: 1; transform: translate(-50%, -50%) scale(1.06); }
 
-    /* Pull Prompt */
+    /* Pull Prompt & Thick Rebar Struggle Bar */
     #pull-prompt {
       position: fixed; bottom: 110px; left: 50%; transform: translateX(-50%);
       background: rgba(239, 35, 60, 0.9); color: #fff;
@@ -274,6 +274,28 @@
       z-index: 20; pointer-events: none;
     }
     #pull-prompt.hidden { display: none; }
+
+    #struggle-wrap {
+      position: fixed; top: 32%; left: 50%; transform: translate(-50%, -50%);
+      background: rgba(12, 16, 24, 0.92);
+      border: 2px solid #ef233c;
+      border-radius: 16px;
+      padding: 12px 20px;
+      min-width: 260px; max-width: 90vw;
+      text-align: center; z-index: 22; pointer-events: none;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.65);
+    }
+    #struggle-wrap.hidden { display: none; }
+    #struggle-lbl { font-size: 12px; font-weight: 900; color: #ffccd5; margin-bottom: 8px; letter-spacing: 0.6px; }
+    .struggle-bar { width: 100%; height: 14px; background: rgba(255,255,255,0.12); border-radius: 999px; overflow: hidden; }
+    #struggle-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #ef233c, #ffc43d); transition: width 0.06s linear; }
+
+    .timer-pill {
+      font-size: 15px; font-weight: 900; color: #00b4d8;
+    }
+    .timer-pill.urgent { color: #ef233c; animation: pulse 0.7s infinite alternate; }
+    .timer-pill.hidden { display: none; }
+    @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.08); } }
 
     /* Bottom Action Bar */
     .action-bar {
@@ -390,10 +412,15 @@
       </div>
 
       <div class="hud-right">
+        <div class="hud-box timer-pill hidden" id="hud-timer-box">
+          <span id="hud-timer-lbl">VAXT</span>: <span id="hud-timer-val">90</span>s
+        </div>
         <div class="hud-box score-pill">
           <span id="hud-score-lbl">XAL</span>: <span id="hud-score-val">0</span>
         </div>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-cam">Kamera [V]: 3-cü Şəxs</button>
+        <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-sound">🔊 SƏS</button>
+        <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-music">🎵 MUSİQİ</button>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-fullscreen">⛶ TAM EKRAN</button>
         <button class="hud-box btn-secondary" style="margin:0;padding:7px 14px;font-size:12px;" id="btn-pause">PAUZA</button>
       </div>
@@ -402,6 +429,10 @@
     <div id="crosshair" class="hidden"></div>
     <div id="callout"></div>
     <div id="pull-prompt" class="hidden"></div>
+    <div id="struggle-wrap" class="hidden">
+      <div id="struggle-lbl">QALIN ARMATURU ƏYMƏK ÜÇÜN [L] DÜYMƏSİNİ ARD-ARDA BAS!</div>
+      <div class="struggle-bar"><div id="struggle-fill"></div></div>
+    </div>
 
     <div id="touch-joystick"><div id="joystick-knob"></div></div>
 
@@ -476,6 +507,8 @@
 
       <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:center;">
         <button class="btn-primary" id="btn-start">OYUNA BAŞLA</button>
+        <button class="btn-secondary" id="btn-sound-menu">🔊 SƏS</button>
+        <button class="btn-secondary" id="btn-music-menu">🎵 MUSİQİ</button>
         <button class="btn-secondary" id="btn-fullscreen-menu">⛶ TAM EKRAN</button>
       </div>
     </div>

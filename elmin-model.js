@@ -673,7 +673,7 @@ window.ElminRig = (() => {
     };
   }
 
-  let rig = null, view = null, current = null, fpRoot = null;
+  let rig = null, view = null, bundleRods = [], current = null, fpRoot = null;
   let rods = [];
   const state = { time: 0, last: 0, phase: 0, move: 0, rebar: 0, pull: 0, yaw: null, pos: V() };
 
@@ -696,6 +696,17 @@ window.ElminRig = (() => {
         r.body.add(rod.mesh);
         r.body.traverse(o => { o.userData.elmin = true; });
         return rod;
+      });
+      bundleRods = [rig, view].map(r => {
+        const list = [];
+        for (let b = 0; b < 5; b++) {
+          const rod = makeRod(mat);
+          rod.mesh.visible = false;
+          r.body.add(rod.mesh);
+          list.push(rod);
+        }
+        r.body.traverse(o => { o.userData.elmin = true; });
+        return list;
       });
     }
     hideOld(model.root, model.rebarArmCoil);
@@ -729,7 +740,8 @@ window.ElminRig = (() => {
 
     const pulling = (player.pullTimer || 0) > 0;
     s.pull += ((pulling ? 1 : 0) - s.pull) * (1 - Math.exp(-dt * 14));
-    const wrapping = player.rebarAnimTimer > 0;
+    const failing = !!player.rebarFailMode;
+    const wrapping = player.rebarAnimTimer > 0 || failing;
     s.rebar += ((wrapping ? 1 : 0) - s.rebar) * (1 - Math.exp(-dt * (wrapping ? 16 : 7)));
     const t = REBAR_TIME - player.rebarAnimTimer;
 
@@ -769,12 +781,51 @@ window.ElminRig = (() => {
       return p;
     };
 
-    const hold = wrapping ? s.rebar * (1 - span(t, 5.46, 5.88)) : 0;
-    const run = (r, rod, isView) => {
+    const hold = failing ? s.rebar : (wrapping ? s.rebar * (1 - span(t, 5.46, 5.88)) : 0);
+    const run = (r, rod, bundle, isView) => {
       const p = make(isView);
       let left = null, lift = 0;
       rod.mesh.visible = false;
-      if (s.rebar > 0.01 && wrapping) {
+      if (bundle) bundle.forEach(bRod => { bRod.mesh.visible = false; });
+      if (s.rebar > 0.01 && failing) {
+        // Hold a 5-rebar bundle by both ends and fold it in half over 5-6 tries!
+        const fold = clamp(player.rebarFailProgress || 0, 0, 1);
+        const fp = player.rebarFailPower || 0;
+        const vib = Math.sin(s.time * 55) * 0.014 * fp;
+        const spanX = 0.36 - fold * 0.23 - fp * 0.03;
+        const foldY = 1.18 - fold * 0.08 - fp * 0.04 + vib;
+        const foldZ = 0.34 + fold * 0.06 + fp * 0.03;
+        const fpPose = copyPose(IDLE);
+        fpPose.chest = [0.08 + (fold * 0.14 + fp * 0.12), 0, vib * 1.5];
+        fpPose.head = [-0.06 + 0.12 * fp, 0, 0];
+        fpPose.rh = [-spanX, foldY, foldZ];
+        fpPose.lh = [spanX, foldY, foldZ];
+        fpPose.rp = [-0.2, -0.5, 0.75];
+        fpPose.lp = [0.2, -0.5, 0.75];
+        fpPose.rc = [0.95, 0.95, 0];
+        fpPose.lc = [0.95, 0.95, 0];
+        if (isView) blend(fpPose, VIEW_FLEX, 0.45, Object.keys(VIEW_FLEX));
+        blend(p, fpPose, s.rebar, KEYS.filter(k => !LOWER.includes(k)));
+        blend(p, fpPose, s.rebar * (1 - s.move), LOWER);
+
+        // Draw 5 bundled rods bending together into a folded U/V shape!
+        const offsets = [[-0.016, 0], [0.016, 0], [0, -0.016], [0, 0.016], [0, 0]];
+        if (bundle && !player.rebarFailDropped) {
+          bundle.forEach((bRod, bi) => {
+            bRod.mesh.visible = true;
+            const [oy, oz] = offsets[bi];
+            const archMag = fold * 0.38 + fp * 0.07;
+            for (let i = 0; i < bRod.n; i++) {
+              const u = i / (bRod.n - 1);
+              const x = lerp(spanX + 0.12, -(spanX + 0.12), u);
+              const arch = Math.sin(u * Math.PI) * archMag;
+              bRod.points[i].set(x, foldY + 0.02 + oy + arch * 0.35, foldZ + 0.04 + oz + arch);
+            }
+            bRod.refresh();
+          });
+        }
+        lift = s.rebar * 0.7;
+      } else if (s.rebar > 0.01 && wrapping) {
         const info = rebarPose(t);
         const w = hold;
         if (isView) blend(info.p, VIEW_FLEX, info.flex, Object.keys(VIEW_FLEX));
@@ -801,9 +852,9 @@ window.ElminRig = (() => {
     if (player.root.visible) {
       rig.body.rotation.y = -diff;
       rig.body.position.y = -root.position.y;
-      run(rig, rods[0], false);
+      run(rig, rods[0], bundleRods[0], false);
     }
-    if (fpRoot && fpRoot.root.visible) run(view, rods[1], true);
+    if (fpRoot && fpRoot.root.visible) run(view, rods[1], bundleRods[1], true);
   }
 
   function handPoint(out) {
@@ -820,6 +871,36 @@ window.ElminRig = (() => {
     return rod.mesh;
   }
 
+  function straightRebar(material) {
+    const rod = makeRod(material);
+    for (let i = 0; i < rod.n; i++) {
+      const u = i / (rod.n - 1);
+      rod.points[i].set((u - 0.5) * 0.95, 0, 0);
+    }
+    rod.refresh();
+    rod.mesh.geometry.scale(HEIGHT / 1.8517, HEIGHT / 1.8517, HEIGHT / 1.8517);
+    return rod.mesh;
+  }
+
+  function foldedBundle(material) {
+    const g = new THREE.Group();
+    const offsets = [[-0.016, 0], [0.016, 0], [0, -0.016], [0, 0.016], [0, 0]];
+    const sc = HEIGHT / 1.8517;
+    offsets.forEach(([oy, oz]) => {
+      const rod = makeRod(material);
+      for (let i = 0; i < rod.n; i++) {
+        const u = i / (rod.n - 1);
+        const x = lerp(0.24, -0.24, u);
+        const arch = Math.sin(u * Math.PI) * 0.38;
+        rod.points[i].set(x, oy + arch * 0.35, oz + arch);
+      }
+      rod.refresh();
+      rod.mesh.geometry.scale(sc, sc, sc);
+      g.add(rod.mesh);
+    });
+    return g;
+  }
+
   const ready = parse(URL_GLB).then(data => {
     rig = makeRig(data, false);
     view = makeRig(data, true);
@@ -832,5 +913,5 @@ window.ElminRig = (() => {
     return false;
   });
 
-  return { attach, update, handPoint, bentRebar, ready };
+  return { attach, update, handPoint, bentRebar, straightRebar, foldedBundle, ready };
 })();

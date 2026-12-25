@@ -416,7 +416,7 @@ window.AbiWorld = (() => {
     return envCache[i];
   }
   function applySky(i) {
-    const p = SKIES[i];
+    const p = SKIES[i % SKIES.length];
     sky.material.dispose();
     sky.material = skyMaterial(p);
     scene.background = null;
@@ -818,8 +818,8 @@ window.AbiWorld = (() => {
     solids = []; bodies = []; puffs = [];
     settled = false; before = null; slow = frames = 0;
     seed = 4000 + i * 77;
-    applySky(i);
-    [bazaar, construction, terminal][i]();
+    applySky(i === 3 ? 0 : i === 4 ? 2 : i);
+    [bazaar, construction, terminal, bazaar, terminal][i]();
     const reach = new THREE.Box3();
     group.children.forEach(c => {
       reach.setFromObject(c);
@@ -1034,6 +1034,30 @@ window.AbiWorld = (() => {
       for (let i = 0; i < 8; i++) { const w = rinds()[0], o = mesh(w.g, [mat("melon"), mat("flesh", { side: THREE.DoubleSide })]); o.position.copy(at0()); o.scale.setScalar(rr(0.5, 0.9)); throwBody(o, out(speed, speed), 0.05, 30); }
     } else if (color === 0x111111) {
       for (let i = 0; i < count; i++) drop(ball, plain(0x15100c, 0.35), 0.025, 0.02, 6);
+    } else if (color === 0x2ec4ff || color === 0x38b6ff) {
+      const waterMat = plain(0x38b6ff, 0.08, 0.1, { transparent: true, opacity: 0.85 });
+      const foamMat = plain(0xe0f7ff, 0.15, 0, { transparent: true, opacity: 0.8 });
+      const plasticMat = plain(0x0096c7, 0.2, 0.05, { transparent: true, opacity: 0.72 });
+      for (let i = 0; i < count; i++) {
+        drop(ball, i % 3 === 0 ? foamMat : waterMat, rr(0.03, 0.095), 0.03, 4.5);
+      }
+      for (let i = 0; i < 6; i++) {
+        const s = mesh(splinters()[i % 6], plasticMat);
+        s.position.copy(at0());
+        s.scale.setScalar(rr(0.8, 1.4));
+        throwBody(s, out(speed * 0.7, speed * 0.7), 0.04, 18);
+      }
+      puff(pos, 0x90e0ef, 8, 2.1, 2.0, 0.45);
+      const puddleMat = decal("waterSplat", 256, 256, (c) => {
+        c.fillStyle = "rgba(46, 196, 255, 0.55)";
+        blob(c, 128, 128, 92, 24, 0.28); c.fill();
+        c.fillStyle = "rgba(180, 238, 255, 0.45)";
+        blob(c, 120, 120, 56, 18, 0.22); c.fill();
+      }, { roughness: 0.08, metalness: 0.1 });
+      const puddle = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8).rotateX(-Math.PI / 2), puddleMat);
+      puddle.position.set(pos.x, 0.03, pos.z);
+      puddle.rotation.y = rnd() * TAU;
+      group.add(puddle);
     } else if (color === 0x7f4f24 || color === 0xa47148) {
       const big = count > 20;
       if (big) for (let i = 0; i < 9; i++) {
@@ -1115,22 +1139,30 @@ window.AbiWorld = (() => {
     return g;
   }
 
-  function concrete() {
+  function concrete(tier = 2) {
     const g = new THREE.Group(), c = mat("concrete");
-    for (let i = 0; i < 3; i++) {
+    const count = tier >= 4 ? 5 : tier === 3 ? 4 : 3;
+    const strapMat = plain(0x2b2d34, 0.5, 0.75);
+    for (let i = 0; i < count; i++) {
       const s = new THREE.Group();
       s.position.set(rr(-0.05, 0.05), 0.25 + i * 0.48, rr(-0.04, 0.04));
       s.rotation.y = rr(-0.06, 0.06);
       s.add(rounded(1.9, 0.46, 1.15, 0.045, c, 0, 0, 0, 0.5));
       g.add(s);
       [-0.3, 0.05, 0.36].forEach(z => {
-        const r = tube(0.035, 0.5, rebarMaterial(), 0.98, 0, z);
+        const r = tube(tier >= 4 ? 0.048 : 0.035, 0.55, rebarMaterial(), 0.98, 0, z);
         r.rotation.z = Math.PI / 2 + rr(-0.2, 0.2);
         r.rotation.y = rr(-0.3, 0.3);
         s.add(r);
       });
       bake(s);
     }
+    if (tier >= 4) {
+      [-0.78, 0.78].forEach(x => {
+        g.add(box(0.08, count * 0.48, 1.2, strapMat, x, count * 0.24, 0, 0.4));
+      });
+    }
+    g.userData.tier = tier;
     return g;
   }
   const crackDecal = () => decal("crack", 512, 512, (c) => {
@@ -1149,20 +1181,49 @@ window.AbiWorld = (() => {
     g.children.slice(0, 3).forEach(s => { s.rotation.z += rr(-0.04, 0.04); s.position.x += rr(-0.08, 0.08); });
   }
 
-  function pickup() {
+  function pickup(thick = false) {
     const g = new THREE.Group(), wood = mat("wood");
     [-1, 1].forEach(x => g.add(box(0.22, 0.2, 1.2, wood, x, 0.1, 0, 0.5)));
-    for (let i = 0; i < 7; i++) {
-      const r = tube(0.036, rr(3.6, 4), rebarMaterial(), rr(-0.1, 0.1), 0.245 + (i > 4 ? 0.07 : 0), (i % 5 - 2) * 0.1 + (i > 4 ? 0.05 : 0));
+    const rodMat = thick ? mat("rebar", { color: 0x7a2e16, metalness: 0.55, roughness: 0.65 }) : rebarMaterial();
+    const rodRad = thick ? 0.058 : 0.036;
+    const rodCount = thick ? 5 : 7;
+    for (let i = 0; i < rodCount; i++) {
+      const r = tube(rodRad, rr(3.6, 4.1), rodMat, rr(-0.1, 0.1), 0.25 + (i > 3 ? 0.09 : 0), (i % 4 - 1.5) * 0.14);
       r.rotation.set(0, rr(-0.02, 0.02), Math.PI / 2);
       g.add(r);
     }
-    const ring = new THREE.Mesh(new THREE.RingGeometry(2.05, 2.15, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.5, depthWrite: false }));
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.05, 2.18, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: thick ? 0xff4d4d : 0xffd27a, transparent: true, opacity: thick ? 0.72 : 0.5, depthWrite: false })
+    );
     ring.position.y = 0.05;
     bake(g);
     g.add(ring);
     g.userData.ring = ring;
     return g;
+  }
+
+  function waterJug() {
+    const g = new THREE.Group();
+    const crate = box(1.1, 0.9, 1.1, mat("wood"), 0, 0.45, 0, 0.5);
+    const jugMat = new THREE.MeshPhysicalMaterial({
+      color: 0x2ec4ff, roughness: 0.12, metalness: 0.05,
+      transmission: 0.55, transparent: true, opacity: 0.85, ior: 1.35
+    });
+    const waterInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.32, 0.62, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0077b6, roughness: 0.2, transparent: true, opacity: 0.75 })
+    );
+    waterInner.position.y = 1.24;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.76, 18), jugMat);
+    body.position.y = 1.32;
+    body.castShadow = true;
+    const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.35, 0.22, 18), jugMat);
+    shoulder.position.y = 1.81;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.1, 14), plain(0x023e8a, 0.4));
+    cap.position.y = 1.96;
+    g.add(crate, waterInner, body, shoulder, cap);
+    return { group: g, jugParts: [waterInner, body, shoulder, cap] };
   }
 
   function wheel() {
@@ -1289,5 +1350,5 @@ window.AbiWorld = (() => {
     }
   }
 
-  return { setup, mission, warmUp, update, collide, solid, rebarMaterial, melon, melonHole, door, doorHole, concrete, concreteCracks, pickup, truck, ropeMaterial, burst, dust };
+  return { setup, mission, warmUp, update, collide, solid, rebarMaterial, melon, melonHole, door, doorHole, concrete, concreteCracks, pickup, waterJug, truck, ropeMaterial, burst, dust };
 })();
