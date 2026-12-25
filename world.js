@@ -333,7 +333,7 @@ window.AbiWorld = (() => {
     });
     return root;
   }
-  const solid = (x, z, hw, hd, on) => { const s = { x, z, hw, hd, on }; solids.push(s); return s; };
+  const solid = (x, z, hw, hd, on, top = Infinity) => { const s = { x, z, hw, hd, on, top }; solids.push(s); return s; };
 
   const SKIES = [
     { top: 0x2c66ad, horizon: 0xc9dbe6, ground: 0x8f8472, sun: 0xfff0d8, dir: [18, 32, 20], power: 3.4, fill: 0.35, cover: 0.52, fog: [55, 190] },
@@ -403,7 +403,7 @@ window.AbiWorld = (() => {
     sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 20), skyMaterial(SKIES[0]));
     sky.frustumCulled = false;
     sky.renderOrder = 50;
-    scene.add(sky);
+    scene.add(sky, sun.target);
   }
 
   function skyLight(i) {
@@ -415,6 +415,7 @@ window.AbiWorld = (() => {
     }
     return envCache[i];
   }
+  let sunWay = [18, 32, 20];
   function applySky(i) {
     const p = SKIES[i % SKIES.length];
     sky.material.dispose();
@@ -429,6 +430,9 @@ window.AbiWorld = (() => {
     sun.color.set(p.sun);
     sun.intensity = p.power;
     sun.position.set(...p.dir);
+    sunWay = p.dir;
+    sun.target.position.set(0, 0, 0);
+    shadowSpan(32, 95, -0.0004, 0.035);
   }
 
   function groundPlane(w, d, material, x, z, y, uv) {
@@ -710,7 +714,7 @@ window.AbiWorld = (() => {
     });
     [[-20, 3], [20, 6], [-20.5, 15]].forEach(([x, z]) => {
       group.add(box(2.6, 0.22, 2.2, mat("wood"), x, 0.14, z, 0.4), rounded(2.3, 1.7, 1.9, 0.03, mat("brick"), x, 1.12, z, 0.45));
-      solid(x, z, 1.3, 1.1);
+      solid(x, z, 1.3, 1.1, null, 1.97);
     });
     const pile = new THREE.ConeGeometry(4, 2.6, 40, 12), p = pile.attributes.position;
     for (let i = 0; i < p.count; i++) {
@@ -725,7 +729,7 @@ window.AbiWorld = (() => {
       pipe.rotation.x = Math.PI / 2;
       group.add(pipe);
     }
-    solid(-18, -19.4, 2, 3.1);
+    solid(-18, -19.4, 2, 3.1, null, 1.6);
     [[-12, 19], [12, 19.6], [22, 14]].forEach(([x, z]) => cone(x, z));
   }
   const meshWire = () => once("wire", () => {
@@ -812,12 +816,42 @@ window.AbiWorld = (() => {
     [[-7, -11.5], [7, -11.5], [-13, 14], [13, 14]].forEach(([x, z]) => cone(x, z));
   }
 
+  let wide = false;
+  const lightAt = V(), side = V(), over = V();
+  function shadowSpan(span, far, bias, normalBias) {
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -span; c.right = c.top = span; c.near = 2; c.far = far;
+    c.updateProjectionMatrix();
+    sun.shadow.bias = bias; sun.shadow.normalBias = normalBias;
+  }
+  function follow(p) {
+    const step = 88 / 1536;
+    lightAt.set(...sunWay).normalize();
+    side.set(0, 1, 0).cross(lightAt).normalize();
+    over.copy(lightAt).cross(side);
+    const a = Math.round(p.dot(side) / step) * step, b = Math.round(p.dot(over) / step) * step, c = p.dot(lightAt);
+    sun.target.position.set(0, 0, 0).addScaledVector(side, a).addScaledVector(over, b).addScaledVector(lightAt, c);
+    sun.position.copy(sun.target.position).addScaledVector(lightAt, 150);
+  }
+
+  const kit = { mat, plain, shiny, toTexture, normalFrom, leafMaterial };
+
   function mission(i, g) {
-    if (group) group.traverse(o => { if (o.geometry && !o.userData.elmin) o.geometry.dispose(); });
+    if (group) group.traverse(o => { if (o.geometry && !o.userData.elmin) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); });
     group = g;
     solids = []; bodies = []; puffs = [];
     settled = false; before = null; slow = frames = 0;
+    if (wide !== i > 4) { wide = i > 4; renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); }
     seed = 4000 + i * 77;
+    if (i > 4) {
+      applySky(i === 7 ? 2 : 0);
+      scene.fog.near = 120;
+      scene.fog.far = 430;
+      window.AbiCity.build(kit, i - 5, group);
+      shadowSpan(44, 260, -0.00016, 0.05);
+      return;
+    }
+    if (window.AbiCity) window.AbiCity.clear();
     applySky(i === 3 ? 0 : i === 4 ? 2 : i);
     [bazaar, construction, terminal, bazaar, terminal][i]();
     const reach = new THREE.Box3();
@@ -1008,7 +1042,10 @@ window.AbiWorld = (() => {
     hold.position.set(0, 0, -2).applyMatrix4(camera.matrixWorld);
     scene.add(hold);
     renderer.shadowMap.needsUpdate = true;
+    const culled = [];
+    if (i > 4) group.traverse(o => { if (o.isMesh && o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
     renderer.render(scene, camera);
+    culled.forEach(o => { o.frustumCulled = true; });
     scene.remove(hold);
   }
 
@@ -1164,6 +1201,8 @@ window.AbiWorld = (() => {
       });
     }
     g.userData.tier = tier;
+    g.userData.whole = g.children.map(c => [c.position.clone(), c.rotation.clone()]);
+    g.userData.height = count * 0.48;
     return g;
   }
   const crackDecal = () => decal("crack", 512, 512, (c) => {
@@ -1180,6 +1219,13 @@ window.AbiWorld = (() => {
     add(1.8, 1.42, 0, 0.73, 0.63, 0, 0); add(1.8, 1.42, 0, 0.73, -0.63, 0, Math.PI);
     add(1.1, 1.42, -1.01, 0.73, 0, 0, -Math.PI / 2);
     g.children.slice(0, 3).forEach(s => { s.rotation.z += rr(-0.04, 0.04); s.position.x += rr(-0.08, 0.08); });
+  }
+
+  function mend(g) {
+    const whole = g.userData.whole;
+    g.children.slice(whole.length).forEach(p => { g.remove(p); p.geometry.dispose(); });
+    whole.forEach(([p, r], i) => { g.children[i].position.copy(p); g.children[i].rotation.copy(r); });
+    g.rotation.set(0, 0, 0);
   }
 
   function pickup(thick = false) {
@@ -1292,9 +1338,16 @@ window.AbiWorld = (() => {
     return new THREE.MeshLambertMaterial({ map: t });
   });
 
-  function collide(pos, r = 0.7) {
+  function floor(x, z, air) {
+    let y = window.AbiCity ? window.AbiCity.floor(x, z, air) : 0;
+    solids.forEach(s => { if (s.top > y && s.top <= air + 0.4 && !(s.on && !s.on()) && Math.abs(x - s.x) < s.hw + 0.15 && Math.abs(z - s.z) < s.hd + 0.15) y = s.top; });
+    return y;
+  }
+
+  function collide(pos, r = 0.7, air = 0) {
+    if (window.AbiCity) window.AbiCity.collide(pos, r, air);
     solids.forEach(s => {
-      if (s.on && !s.on()) return;
+      if (s.top <= air + 0.4 || (s.on && !s.on())) return;
       const dx = pos.x - s.x, dz = pos.z - s.z, px = s.hw + r - Math.abs(dx), pz = s.hd + r - Math.abs(dz);
       if (px <= 0 || pz <= 0) return;
       if (px < pz) pos.x += px * (dx < 0 ? -1 : 1); else pos.z += pz * (dz < 0 ? -1 : 1);
@@ -1351,5 +1404,5 @@ window.AbiWorld = (() => {
     }
   }
 
-  return { setup, mission, warmUp, update, collide, solid, rebarMaterial, melon, melonHole, door, doorHole, concrete, concreteCracks, pickup, waterJug, truck, ropeMaterial, burst, dust };
+  return { setup, mission, warmUp, update, collide, floor, follow, mend, solid, rebarMaterial, melon, melonHole, door, doorHole, concrete, concreteCracks, pickup, waterJug, truck, ropeMaterial, burst, dust };
 })();

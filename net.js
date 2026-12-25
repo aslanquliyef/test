@@ -1,5 +1,5 @@
 window.AbiNet = (() => {
-  const MAX = 4, VERSION = 2, NAME_MAX = 14, LOOKS = 8;
+  const MAX = 4, VERSION = 3, NAME_MAX = 14, LOOKS = 8;
   const PREFIX = "abi3d-room-", GUEST = "abi3d-guest-", SCRIPT = "peerjs.min.js?v=1.5.5";
   const LOAD_LIMIT = 25000, BROKER_LIMIT = 15000, JOIN_LIMIT = 20000, WELCOME_LIMIT = 10000, HELLO_LIMIT = 30000, CALL_LIMIT = 20000;
   const BEAT = 5000, SILENCE = 45000, LOST = 15000, MIC_GAP = 400, SLEEP = 30000, EARLY = 6000, FLUSH = 400;

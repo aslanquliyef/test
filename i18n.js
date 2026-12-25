@@ -10,7 +10,7 @@ window.ABI_I18N = {
     languageLabel: "DİL / LANGUAGE",
     ctrlMove: "WASD / Oxlar — Hərəkət",
     ctrlFinger: "E / 1 — Barmaq Zərbəsi (Qarpız partlat)",
-    ctrlFist: "Sol Klik / Space — Sağ Yumruq (Qapı, Beton & Su Qabı)",
+    ctrlFist: "Sol Klik / K — Sağ Yumruq (Qapı, Beton & Su Qabı)",
     ctrlRebar: "L / 3 — Qola Armatur Dola (Qalın armaturda ard-arda bas!)",
     ctrlPull: "Q — Yük Maşınını Çək",
     ctrlCam: "V — Kamera Rejimi (3-cü Şəxs / 1-ci Şəxs)",
@@ -25,6 +25,18 @@ window.ABI_I18N = {
     thickRebarLabel: "QALIN ARMATUR",
     rebarActive: "ARMATUR GÜCÜ (2x ZƏRBƏ)!",
     missionLabel: "MİSSİYA",
+    mapLabel: "XƏRİTƏ",
+    turnPhone: "📱 Telefonu yan çevir!",
+    mapsTitle: "BAKI XƏRİTƏLƏRİ — DOSTLARLA GENİŞ OYUN",
+    loadingCity: "Bakı küçələri hazırlanır…",
+    freeMode: "♾️ SƏRBƏST OYUN",
+    raceMode: "⏱️ 5 DƏQİQƏ YARIŞ",
+    raceOver: "VAXT BİTDİ!",
+    bestLabel: "ƏN YAXŞI NƏTİCƏ",
+    raceWinner: "🏆 QALİB: {name}!",
+    raceTie: "HEÇ-HEÇƏ!",
+    ctrlJump: "Space — Hoppan (hasar və maneələrin üstündən atla)",
+    btnJump: "Hoppan [Space]",
     scoreLabel: "XAL",
     timerLabel: "VAXT",
     strugglePrompt: "QALIN ARMATURU ƏYMƏK ÜÇÜN [L] DÜYMƏSİNİ ARD-ARDA BAS!",
@@ -168,6 +180,34 @@ window.ABI_I18N = {
         objRebars: "Qalın armatur əy",
         objConcrete: "4-qatlı dəmir-beton qır",
         objTruck: "Ağır yükü dartıb çıxar [Q]"
+      },
+      {
+        id: "A",
+        title: "Qız Qalası və İçərişəhər",
+        desc: "Qədim qala ətrafında küçələr. Beton qır, armatur əy, yeniləri başqa yerdə peyda olur!",
+        objConcrete: "Beton qırıldı",
+        objRebars: "Armatur əyildi"
+      },
+      {
+        id: "B",
+        title: "Fəvvarələr Meydanı",
+        desc: "Fəvvarələr, kafelər və köşklər arasında geniş meydan. Hasarların üstündən hoppan!",
+        objConcrete: "Beton qırıldı",
+        objRebars: "Armatur əyildi"
+      },
+      {
+        id: "C",
+        title: "Azadlıq Meydanı",
+        desc: "Hökumət Evinin yanında axşam çağı nəhəng meydan. Kim daha çox xal yığacaq?",
+        objConcrete: "Beton qırıldı",
+        objRebars: "Armatur əyildi"
+      },
+      {
+        id: "D",
+        title: "Alov Qüllələri",
+        desc: "Dağüstü parkda, Alov Qüllələrinin altında ən geniş xəritə!",
+        objConcrete: "Beton qırıldı",
+        objRebars: "Armatur əyildi"
       }
     ]
   },
@@ -181,7 +221,7 @@ window.ABI_I18N = {
     languageLabel: "DİL / LANGUAGE",
     ctrlMove: "WASD / Oklar — Hareket",
     ctrlFinger: "E / 1 — Parmak Darbesi (Karpuz patlat)",
-    ctrlFist: "Sol Tık / Space — Sağ Yumruk (Kapı, Beton & Damacana)",
+    ctrlFist: "Sol Tık / K — Sağ Yumruk (Kapı, Beton & Damacana)",
     ctrlRebar: "L / 3 — Kola Demir Dola (Kalın demirde art arda bas!)",
     ctrlPull: "Q — Kamyonu Çek",
     ctrlCam: "V — Kamera Modu (3. Şahıs / 1. Şahıs)",
@@ -196,6 +236,18 @@ window.ABI_I18N = {
     thickRebarLabel: "KALIN DEMİR",
     rebarActive: "DEMİR GÜCÜ (2x DARBE)!",
     missionLabel: "GÖREV",
+    mapLabel: "HARİTA",
+    turnPhone: "📱 Telefonu yan çevir!",
+    mapsTitle: "BAKÜ HARİTALARI — ARKADAŞLARLA GENİŞ OYUN",
+    loadingCity: "Bakü sokakları hazırlanıyor…",
+    freeMode: "♾️ SERBEST OYUN",
+    raceMode: "⏱️ 5 DAKİKA YARIŞ",
+    raceOver: "SÜRE BİTTİ!",
+    bestLabel: "EN İYİ SKOR",
+    raceWinner: "🏆 KAZANAN: {name}!",
+    raceTie: "BERABERE!",
+    ctrlJump: "Space — Zıpla (çit ve engellerin üzerinden atla)",
+    btnJump: "Zıpla [Space]",
     scoreLabel: "PUAN",
     timerLabel: "SÜRE",
     strugglePrompt: "KALIN DEMİRİ BÜKMEK İÇİN [L] TUŞUNA ART ARDA BAS!",
@@ -339,6 +391,34 @@ window.ABI_I18N = {
         objRebars: "Kalın demir bük",
         objConcrete: "4 vuruşluk beton kır",
         objTruck: "Ağır kamyonu çek [Q]"
+      },
+      {
+        id: "A",
+        title: "Kız Kulesi ve İçerişehir",
+        desc: "Tarihi kulenin etrafındaki sokaklar. Beton kır, demir bük, yenileri başka yerde çıkar!",
+        objConcrete: "Beton kırıldı",
+        objRebars: "Demir büküldü"
+      },
+      {
+        id: "B",
+        title: "Fıskiyeler Meydanı",
+        desc: "Fıskiyeler, kafeler ve büfeler arasında geniş meydan. Çitlerin üzerinden zıpla!",
+        objConcrete: "Beton kırıldı",
+        objRebars: "Demir büküldü"
+      },
+      {
+        id: "C",
+        title: "Azadlık Meydanı",
+        desc: "Hükümet Binası yanında akşamüstü dev meydan. En çok puanı kim toplayacak?",
+        objConcrete: "Beton kırıldı",
+        objRebars: "Demir büküldü"
+      },
+      {
+        id: "D",
+        title: "Alev Kuleleri",
+        desc: "Dağüstü parkta, Alev Kulelerinin altında en geniş harita!",
+        objConcrete: "Beton kırıldı",
+        objRebars: "Demir büküldü"
       }
     ]
   },
@@ -352,7 +432,7 @@ window.ABI_I18N = {
     languageLabel: "LANGUAGE",
     ctrlMove: "WASD / Arrows — Move",
     ctrlFinger: "E / 1 — Finger Burst (Pop Watermelons)",
-    ctrlFist: "Left Click / Space — Right Fist (Doors, Concrete & Water Jugs)",
+    ctrlFist: "Left Click / K — Right Fist (Doors, Concrete & Water Jugs)",
     ctrlRebar: "L / 3 — Wrap Rebar on Arm (Mash for Thick Rebar!)",
     ctrlPull: "Q — Pull Heavy Truck",
     ctrlCam: "V — Camera Mode (3rd Person / 1st Person)",
@@ -367,6 +447,18 @@ window.ABI_I18N = {
     thickRebarLabel: "THICK REBAR",
     rebarActive: "REBAR POWER (2x FIST)!",
     missionLabel: "MISSION",
+    mapLabel: "MAP",
+    turnPhone: "📱 Turn your phone sideways!",
+    mapsTitle: "BAKU MAPS — WIDE PLAY WITH FRIENDS",
+    loadingCity: "Building the streets of Baku…",
+    freeMode: "♾️ FREE PLAY",
+    raceMode: "⏱️ 5-MINUTE RACE",
+    raceOver: "TIME'S UP!",
+    bestLabel: "BEST SCORE",
+    raceWinner: "🏆 WINNER: {name}!",
+    raceTie: "IT'S A TIE!",
+    ctrlJump: "Space — Jump (leap over fences and obstacles)",
+    btnJump: "Jump [Space]",
     scoreLabel: "SCORE",
     timerLabel: "TIME",
     strugglePrompt: "TAP [L] RAPIDLY TO BEND THE THICK REBAR!",
@@ -510,6 +602,34 @@ window.ABI_I18N = {
         objRebars: "Bend Thick Rebar",
         objConcrete: "Smash 4-hit concrete",
         objTruck: "Haul the Heavy Rig [Q]"
+      },
+      {
+        id: "A",
+        title: "Maiden Tower & Old City",
+        desc: "Streets around the ancient tower. Break concrete, bend rebar, new ones appear elsewhere!",
+        objConcrete: "Concrete broken",
+        objRebars: "Rebar bent"
+      },
+      {
+        id: "B",
+        title: "Fountains Square",
+        desc: "A wide square of fountains, cafés and kiosks. Leap over the fences!",
+        objConcrete: "Concrete broken",
+        objRebars: "Rebar bent"
+      },
+      {
+        id: "C",
+        title: "Azadliq Square",
+        desc: "A huge square by the Government House at dusk. Who will score the most?",
+        objConcrete: "Concrete broken",
+        objRebars: "Rebar bent"
+      },
+      {
+        id: "D",
+        title: "Flame Towers",
+        desc: "The Upland Park beneath the Flame Towers, the widest map of all!",
+        objConcrete: "Concrete broken",
+        objRebars: "Rebar bent"
       }
     ]
   }

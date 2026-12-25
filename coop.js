@@ -10,7 +10,6 @@ window.AbiCoop = (game) => {
     { shirt: 0x6a24b8, dot: "#a35cf5", ink: "#ffffff", tag: "#c08fff" },
     { shirt: 0xd5d9e0, dot: "#f3f5f8", ink: "#0b0f17", tag: "#ffffff" }
   ];
-  const SPAWN = [0, -2.8, 2.8, -5.6];
   const SEND = 1 / 15, DELAY = 110, REBAR_TIME = 5.9, DROP_AT = 0.478, MAX_HP = 120;
   const DAMAGE = { fist: 5, finger: 1 };
   const ACTS = ["finger", "fist", "groundFist", "pull", "wrap"];
@@ -31,6 +30,7 @@ window.AbiCoop = (game) => {
   const activeAt = new Map();
   const budgets = new Map();
   let world = null, epoch = 0, phase = "lobby", helpCd = 0, sendIn = 0, tickIn = 0, idle = 0, lastSent = "", lastFrame = 0, lastHitNote = 0, moving = false, frame = 0;
+  let behind = 0, held = null;
   let mission = 0, notice = "", busy = false, cardsKey = "", lastWords = null, base = 0, lastBeat = 0;
 
   const active = () => net.mode === "open";
@@ -41,8 +41,9 @@ window.AbiCoop = (game) => {
     if (slot === net.slot) receive(msg, net.slot);
     else net.sendTo(slot, msg);
   };
+  const hear = (level, run) => { if (level > 0) game.atLevel(level, run); };
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-  const loudness = (pos) => clamp(1.05 - flat(pos, game.player.root.position) / 26, 0.25, 0.85);
+  const loudness = (pos) => game.city() && flat(pos, game.player.root.position) > 75 ? 0 : clamp(1.05 - flat(pos, game.player.root.position) / 26, 0.25, 0.85);
 
   function lookOf(slot) {
     const p = net.players[slot];
@@ -110,8 +111,10 @@ window.AbiCoop = (game) => {
     a.queue = [];
     a.fresh = true;
     a.root.visible = false;
-    a.root.position.set(SPAWN[a.slot], 0, 14);
-    a.root.rotation.set(0, Math.PI, 0);
+    const at = game.spawnAt(a.slot);
+    a.root.position.set(at.x, 0, at.z);
+    a.root.rotation.set(0, at.yaw, 0);
+    a.air = 0;
     Object.assign(a, { mode: 0, taps: 0, dropped: true, hp: MAX_HP, attackTimer: 0, pullTimer: 0, rebarAnimTimer: 0, rebarFailMode: false, rebarFailPower: 0, rebarFailProgress: 0, rebarFailShow: 0, rebarFailDropped: false, hurt: 0, down: 0 });
   }
 
@@ -152,7 +155,8 @@ window.AbiCoop = (game) => {
 
   const reveal = (on) => avatars.forEach(a => { a.root.visible = on; });
 
-  const validState = (d) => Array.isArray(d) && d.length === 12 && d.every(v => Number.isFinite(v) && Math.abs(v) < 1e10) && Math.abs(d[1]) < 30 && Math.abs(d[2]) < 30;
+  const reachOf = () => game.city() ? game.city().half + 5 : 30;
+  const validState = (d) => Array.isArray(d) && d.length === 13 && d.every(v => Number.isFinite(v) && Math.abs(v) < 1e10) && Math.abs(d[1]) < reachOf() && Math.abs(d[2]) < reachOf() && d[12] >= 0 && d[12] < 20;
 
   function feed(slot, d) {
     const a = avatarOf(slot), now = performance.now(), gap = now - d[0];
@@ -184,7 +188,7 @@ window.AbiCoop = (game) => {
     const yaw = Math.atan2(Math.sin(p.root.rotation.y), Math.cos(p.root.rotation.y));
     return [
       Math.round(now), r(p.root.position.x, 100), r(p.root.position.z, 100), r(yaw, 100), mode, r(p.rebarAnimTimer, 100), p.taps,
-      r(clamp(p.rebarFailProgress || 0, -1, 2), 100), r(p.rebarFailShow || 0, 100), p.rebarFailDropped ? 1 : 0, Math.ceil(p.hp), r(p.down, 100)
+      r(clamp(p.rebarFailProgress || 0, -1, 2), 100), r(p.rebarFailShow || 0, 100), p.rebarFailDropped ? 1 : 0, Math.ceil(p.hp), r(p.down, 100), r(Math.max(0, p.air), 100)
     ];
   }
 
@@ -209,6 +213,9 @@ window.AbiCoop = (game) => {
     a.speed = a.fresh || dt <= 0 ? 0 : Math.hypot(x - pos.x, z - pos.z) / dt;
     pos.x = x;
     pos.z = z;
+    const lift = lerp(from[12], to[12], k);
+    a.rise = Math.abs(lift - a.air) > 0.004 ? 1 : 0;
+    a.air = pos.y = lift;
     a.root.rotation.y = from[3] + Math.atan2(Math.sin(to[3] - from[3]), Math.cos(to[3] - from[3])) * k;
     a.hp = clamp(from[10], 0, MAX_HP);
     a.down = clamp(lerp(from[11], to[11], k), 0, 1);
@@ -234,9 +241,9 @@ window.AbiCoop = (game) => {
         const before = a.mode === 3 ? a.attempt : 0;
         a.rebarFailPower = 1;
         a.attempt = before + (a.mode === 3 ? Math.max(1, from[6] - a.taps) : 1);
-        if (heard) game.atLevel(level, () => game.sounds.fold(before < 3 && a.attempt >= 3, before === 0 ? 0.25 : 0));
+        if (heard) hear(level, () => game.sounds.fold(before < 3 && a.attempt >= 3, before === 0 ? 0.25 : 0));
       } else if (!a.fresh && mode === 2) {
-        if (heard) game.atLevel(level, () => game.sounds.slice(clamp((1 - at(5) / REBAR_TIME) / 0.88, 0, 1) * 0.88, 0.85));
+        if (heard) hear(level, () => game.sounds.slice(clamp((1 - at(5) / REBAR_TIME) / 0.88, 0, 1) * 0.88, 0.85));
       }
       a.taps = from[6];
     }
@@ -244,7 +251,7 @@ window.AbiCoop = (game) => {
       a.dropped = true;
       if (mayDrop(a, now)) {
         game.dropBent(pos, forward(a), a.root.rotation.y, a.actor);
-        game.atLevel(level, game.sounds.rebar);
+        hear(level, game.sounds.rebar);
       }
     }
     a.mode = mode;
@@ -300,7 +307,7 @@ window.AbiCoop = (game) => {
         tickIn -= dt;
         if (tickIn <= 0) {
           tickIn = 1;
-          emit({ t: "tick", time: game.timer, score: game.score });
+          emit({ t: "tick", time: game.timer, score: game.score, marks: game.marks });
         }
       }
     }
@@ -324,15 +331,16 @@ window.AbiCoop = (game) => {
     if (!inGame() || game.struggle.active || game.player.downTime !== null) return;
     let pushed = false;
     avatars.forEach(a => {
-      if (!a.root.visible || a.down > 0.3) return;
+      if (!a.root.visible || a.down > 0.3 || Math.abs(a.air - game.player.air) > 2) return;
       const dx = pos.x - a.root.position.x, dz = pos.z - a.root.position.z, d = Math.hypot(dx, dz), gap = 1.45 - d;
       if (gap <= 0) return;
       const k = gap * (1 - Math.exp(-dt * 14)), ux = d > 0.01 ? dx / d : net.slot % 2 ? 1 : -1, uz = d > 0.01 ? dz / d : 0;
-      pos.x = clamp(pos.x + ux * k, -23, 23);
-      pos.z = clamp(pos.z + uz * k, -21, 21);
+      pos.x += ux * k;
+      pos.z += uz * k;
+      game.keepInside(pos);
       pushed = true;
     });
-    if (pushed) AbiWorld.collide(pos);
+    if (pushed) AbiWorld.collide(pos, 0.7, game.player.air);
   }
 
   function act(kind) {
@@ -347,16 +355,16 @@ window.AbiCoop = (game) => {
     const level = loudness(a.root.position);
     if (kind === "pull") {
       a.pullTimer = 0.6;
-      game.atLevel(level, game.sounds.pull);
+      hear(level, game.sounds.pull);
     } else if (kind === "wrap") {
       game.dust(a.root.position);
-      game.atLevel(level, game.sounds.wrap);
+      hear(level, game.sounds.wrap);
     } else {
       a.attackType = kind;
       a.attackTimer = kind === "finger" ? 0.28 : 0.58;
       if (kind === "finger" && performance.now() - (a.spoke || 0) > 200) {
         a.spoke = performance.now();
-        game.atLevel(level, game.sounds.abi);
+        hear(level, game.sounds.abi);
       }
     }
   }
@@ -366,13 +374,13 @@ window.AbiCoop = (game) => {
     const me = game.player.root.position;
     let landed = false;
     avatars.forEach(a => {
-      if (!a.root.visible || a.down > 0.05) return;
+      if (!a.root.visible || a.down > 0.05 || Math.abs(a.air - game.player.air) > 2.4) return;
       const dx = a.root.position.x - me.x, dz = a.root.position.z - me.z;
       const ahead = dx * fwd.x + dz * fwd.z, side = Math.abs(dx * fwd.z - dz * fwd.x);
       if (ahead < 0.2 || ahead > 2.9 || side > 1.1) return;
       landed = true;
       a.hurt = 1;
-      if (kind === "fist") game.atLevel(0.75, game.sounds.hit);
+      if (kind === "fist") hear(0.75, game.sounds.hit);
       const msg = { t: "hurt", p: net.slot, to: a.slot, a: kind, x: Math.round(fwd.x * 100) / 100, z: Math.round(fwd.z * 100) / 100 };
       emit(msg);
     });
@@ -387,7 +395,7 @@ window.AbiCoop = (game) => {
       a.hurt = 1;
       if (msg.a === "fist" && performance.now() - (a.struckAt || 0) > 200) {
         a.struckAt = performance.now();
-        game.atLevel(loudness(a.root.position), game.sounds.hit);
+        hear(loudness(a.root.position), game.sounds.hit);
       }
       return;
     }
@@ -395,7 +403,7 @@ window.AbiCoop = (game) => {
     const by = avatars.get(msg.p);
     if (!by || !by.root.visible || flat(by.root.position, game.player.root.position) > 6) return;
     const size = Math.hypot(msg.x, msg.z) || 1;
-    if (msg.a === "fist") game.atLevel(0.85, game.sounds.hit);
+    if (msg.a === "fist") hear(0.85, game.sounds.hit);
     const fell = game.hurtPlayer(DAMAGE[msg.a], msg.x / size, msg.z / size);
     const now = performance.now();
     if (fell) {
@@ -444,35 +452,45 @@ window.AbiCoop = (game) => {
     if (net.isHost) grant(i, 0);
     else if (!r.asked || now - r.asked > 1500) {
       r.asked = now;
-      emit({ t: "want", i });
+      emit({ t: "want", i, g: r.g });
     }
   }
 
   function grant(i, slot) {
     const r = game.pickups[i];
     if (!r || r.collected) return;
+    if (game.city() && game.pickups.filter(o => o.collected && !o.used && o.by === slot).length >= 4) return;
     r.by = slot;
     game.takePickup(i, slot === 0);
-    emit({ t: "pick", i, p: slot });
+    emit({ t: "pick", i, p: slot, g: r.g });
   }
 
   function giveBack(slot) {
     game.pickups.forEach((r, i) => {
       if (!r.collected || r.used || r.by !== slot) return;
       game.returnPickup(i);
-      emit({ t: "unpick", i });
+      emit({ t: "unpick", i, g: r.g });
     });
   }
 
   function struck(kind, i) {
     if (!active()) return;
-    if (net.isHost) emit({ t: "obj", k: kind, i, n: game.breakables[kind]()[i].hits, p: 0 });
-    else emit({ t: "hit", k: kind, i });
+    const o = game.breakables[kind]()[i];
+    if (net.isHost) emit({ t: "obj", k: kind, i, n: o.hits, p: 0, g: o.g });
+    else emit({ t: "hit", k: kind, i, g: o.g });
   }
 
   function bent(i, counts) {
-    if (active() && i >= 0) emit({ t: "bent", i, c: counts ? 1 : 0 });
+    if (active() && i >= 0) emit({ t: "bent", i, c: counts ? 1 : 0, p: net.slot, g: game.pickups[i].g });
   }
+
+  function placed(k, i, g, x, z) {
+    if (active() && net.isHost) emit({ t: "place", k, i, g, x, z });
+  }
+
+  const stale = (msg, o) => (msg.g || 0) !== (o.g || 0);
+  const places = () => active() ? [...avatars.values()].filter(a => net.players[a.slot] && a.root.visible).map(a => a.root.position) : [];
+  const mates = () => active() ? [...avatars.values()].filter(a => net.players[a.slot] && a.root.visible).map(a => ({ x: a.root.position.x, z: a.root.position.z, yaw: a.root.rotation.y, color: lookOf(a.slot).tag })) : [];
 
   function pulled() {
     act("pull");
@@ -493,7 +511,10 @@ window.AbiCoop = (game) => {
     game.updateHUD();
   }
 
-  const snapshot = () => ({
+  const snapshot = () => game.city() ? {
+    t: "snap", m: game.mission, time: game.timer, race: game.race, marks: game.marks, slots: game.layout(),
+    done: [game.progress.concretes, game.progress.rebarsUsed]
+  } : ({
     t: "snap", m: game.mission, time: game.timer, score: game.score,
     hits: Object.fromEntries(Object.keys(game.breakables).map(k => [k, game.breakables[k]().map(o => o.hits)])),
     picks: game.pickups.map(r => [r.collected ? 1 : 0, r.used ? 1 : 0, r.by]),
@@ -503,6 +524,14 @@ window.AbiCoop = (game) => {
 
   function restore(msg) {
     begin(msg.m, 0);
+    if (msg.m > 4) {
+      game.setLayout(msg.slots);
+      if (Array.isArray(msg.marks)) game.setMarks(msg.marks, true);
+      if (Array.isArray(msg.done)) Object.assign(game.progress, { concretes: Number(msg.done[0]) || 0, rebarsUsed: Number(msg.done[1]) || 0 });
+      if (game.timer !== null && Number.isFinite(msg.time)) game.timer = msg.time;
+      game.updateHUD();
+      return;
+    }
     Object.keys(game.breakables).forEach(k => {
       const list = game.breakables[k](), hits = msg.hits && Array.isArray(msg.hits[k]) ? msg.hits[k] : [];
       list.forEach((o, i) => {
@@ -539,10 +568,13 @@ window.AbiCoop = (game) => {
   }
 
   function startMission(m, points) {
-    if (!net.isHost) return;
-    epoch++;
-    emit({ t: "start", m, score: points });
-    begin(m, points);
+    game.whenShown(m, () => {
+      if (!active() || !net.isHost) return;
+      epoch++;
+      emit({ t: "start", m, score: points, race: game.race });
+      begin(m, points);
+      if (m > 4) emit({ t: "slots", slots: game.layout() });
+    });
   }
 
   function toLobby() {
@@ -563,7 +595,7 @@ window.AbiCoop = (game) => {
     return true;
   }
 
-  const okMission = (m) => Number.isInteger(m) && m >= 0 && m < 5;
+  const okMission = (m) => Number.isInteger(m) && m >= 0 && m < 9;
 
   function receive(msg, from) {
     const host = net.isHost;
@@ -573,6 +605,7 @@ window.AbiCoop = (game) => {
       if (msg.t !== "lobby" && !allowed("load", 0, 0)) return leaveRoom();
       epoch = Number(msg.e) || 0;
       mission = msg.m;
+      game.race = !!msg.race;
       if (msg.t === "lobby") toLobby();
       else if (msg.t === "start") begin(msg.m, Number(msg.score) || 0);
       else restore(msg);
@@ -613,19 +646,19 @@ window.AbiCoop = (game) => {
       if (game.state !== "playing") return;
       if (msg.t === "hit") {
         const list = typeof msg.k === "string" && Object.hasOwn(game.breakables, msg.k) ? game.breakables[msg.k]() : null;
-        if (!list || !isIndex(msg.i, list) || list[msg.i].broken) return;
+        if (!list || !isIndex(msg.i, list) || list[msg.i].broken || stale(msg, list[msg.i])) return;
         const pos = avatarOf(from).root.position;
-        game.applyStrike(msg.k, msg.i, pos, loudness(pos));
-        emit({ t: "obj", k: msg.k, i: msg.i, n: list[msg.i].hits, p: from });
+        game.applyStrike(msg.k, msg.i, pos, loudness(pos), from);
+        emit({ t: "obj", k: msg.k, i: msg.i, n: list[msg.i].hits, p: from, g: list[msg.i].g });
         game.updateHUD();
       } else if (msg.t === "want") {
-        if (isIndex(msg.i, game.pickups)) grant(msg.i, from);
+        if (isIndex(msg.i, game.pickups) && !stale(msg, game.pickups[msg.i])) grant(msg.i, from);
       } else if (msg.t === "bent") {
-        if (!isIndex(msg.i, game.pickups)) return;
+        if (!isIndex(msg.i, game.pickups) || stale(msg, game.pickups[msg.i])) return;
         if (!game.pickups[msg.i].collected) grant(msg.i, from);
         if (game.pickups[msg.i].by !== from) return;
-        game.bendDone(msg.i, !!msg.c);
-        emit({ t: "bent", i: msg.i, c: msg.c ? 1 : 0 });
+        game.bendDone(msg.i, !!msg.c, from);
+        emit({ t: "bent", i: msg.i, c: msg.c ? 1 : 0, p: from, g: msg.g });
       } else if (msg.t === "pull") {
         if (!game.truck || game.truck.pulled) return;
         setTruck(game.truck.progress + game.pullStep());
@@ -636,29 +669,40 @@ window.AbiCoop = (game) => {
     }
     if (msg.t === "obj") {
       const list = typeof msg.k === "string" && Object.hasOwn(game.breakables, msg.k) ? game.breakables[msg.k]() : null;
-      if (!list || !isIndex(msg.i, list) || !Number.isInteger(msg.n)) return;
+      if (!list || !isIndex(msg.i, list) || !Number.isInteger(msg.n) || stale(msg, list[msg.i])) return;
       const o = list[msg.i], a = avatars.get(msg.p), pos = a ? a.root.position : o.pos.clone().add(new THREE.Vector3(0, 0, 2));
-      while (o.hits < Math.min(msg.n, o.maxHits) && !o.broken) game.applyStrike(msg.k, msg.i, pos, loudness(pos));
+      while (o.hits < Math.min(msg.n, o.maxHits) && !o.broken) game.applyStrike(msg.k, msg.i, pos, loudness(pos), isSlot(msg.p) ? msg.p : 0);
       game.updateHUD();
     } else if (msg.t === "pick") {
-      if (!isIndex(msg.i, game.pickups) || game.pickups[msg.i].collected) return;
+      if (!isIndex(msg.i, game.pickups) || game.pickups[msg.i].collected || stale(msg, game.pickups[msg.i])) return;
       game.pickups[msg.i].by = msg.p;
       game.takePickup(msg.i, msg.p === net.slot);
     } else if (msg.t === "unpick") {
-      if (!isIndex(msg.i, game.pickups) || !game.pickups[msg.i].collected || game.pickups[msg.i].used) return;
+      if (!isIndex(msg.i, game.pickups) || !game.pickups[msg.i].collected || game.pickups[msg.i].used || stale(msg, game.pickups[msg.i])) return;
       game.pickups[msg.i].asked = 0;
       game.returnPickup(msg.i);
     } else if (msg.t === "bent") {
-      if (isIndex(msg.i, game.pickups)) game.bendDone(msg.i, !!msg.c);
+      if (isIndex(msg.i, game.pickups) && !stale(msg, game.pickups[msg.i])) game.bendDone(msg.i, !!msg.c, isSlot(msg.p) ? msg.p : 0);
+    } else if (msg.t === "place") {
+      const list = game.city() && (msg.k === 0 || msg.k === 1) ? (msg.k ? game.pickups : game.breakables.concrete()) : null;
+      if (!list || !isIndex(msg.i, list) || !Number.isInteger(msg.g) || msg.g <= list[msg.i].g || ![msg.x, msg.z].every(v => Number.isFinite(v) && Math.abs(v) < reachOf())) return;
+      game.place(msg.k, msg.i, msg.g, msg.x, msg.z);
+    } else if (msg.t === "slots") {
+      if (game.city()) game.setLayout(msg.slots);
     } else if (msg.t === "truck") {
       setTruck(Number(msg.p) || 0);
     } else if (msg.t === "tick") {
       if (game.timer !== null && Number.isFinite(msg.time)) game.timer = msg.time;
-      if (Number.isFinite(msg.score) && msg.score > game.score) game.score = msg.score;
+      if (game.city()) {
+        const low = Array.isArray(msg.marks) && msg.marks[net.slot] < game.score;
+        behind = low ? behind + 1 : 0;
+        if (Array.isArray(msg.marks)) game.setMarks(msg.marks, behind > 2);
+      } else if (Number.isFinite(msg.score) && msg.score > game.score) game.score = msg.score;
       game.updateHUD();
     } else if (msg.t === "end") {
-      if (game.state === "playing" && (msg.how === "victory" || msg.how === "gameover")) {
-        if (Number.isFinite(msg.score)) game.score = msg.score;
+      if (game.state === "playing" && ["victory", "gameover", "finish"].includes(msg.how)) {
+        if (Array.isArray(msg.marks) && game.city()) game.setMarks(msg.marks, true);
+        else if (Number.isFinite(msg.score)) game.score = msg.score;
         game.endMission(msg.how);
       }
     }
@@ -667,7 +711,7 @@ window.AbiCoop = (game) => {
   function ended(how) {
     if (!active()) return;
     phase = "end";
-    if (net.isHost) emit({ t: "end", how, score: game.score });
+    if (net.isHost) emit({ t: "end", how, score: game.score, marks: game.marks });
   }
 
   function modal(mode, title, desc, add) {
@@ -678,6 +722,12 @@ window.AbiCoop = (game) => {
       desc.textContent = `${r.code}: ${net.code}`;
       add(t.resumeBtn, "btn-primary", game.togglePause);
       if (net.isHost) add(t.restartBtn, "btn-secondary", () => startMission(m, base));
+    } else if (mode === "finish") {
+      const list = net.players.filter(Boolean).map(p => ({ name: p.name, points: game.marks[p.slot] })).sort((a, b) => b.points - a.points);
+      const tie = list.length > 1 && list[0].points === list[1].points;
+      title.textContent = tie ? t.raceTie : t.raceWinner.replace("{name}", () => list[0].name);
+      desc.textContent = list.map((p, i) => `${["🥇", "🥈", "🥉", "4."][i]} ${p.name} — ${p.points}`).join("\n") + (net.isHost ? "" : "\n" + r.ends);
+      if (net.isHost) add(t.restartBtn, "btn-primary", () => startMission(m, 0));
     } else if (mode === "gameover") {
       title.textContent = t.gameOverTitle;
       desc.textContent = net.isHost ? t.gameOverDesc : r.ends;
@@ -695,7 +745,7 @@ window.AbiCoop = (game) => {
 
   function hostLobby() {
     epoch++;
-    emit({ t: "lobby", m: mission });
+    emit({ t: "lobby", m: mission, race: game.race });
     toLobby();
   }
 
@@ -716,11 +766,23 @@ window.AbiCoop = (game) => {
     render();
   }
 
-  net.on.message = receive;
+  net.on.message = (msg, from) => {
+    if (held) { held.push([msg, from]); return; }
+    if (net.isHost || !msg || !["start", "snap"].includes(msg.t) || !(msg.m > 4)) return receive(msg, from);
+    held = [];
+    game.whenShown(5, () => {
+      const queue = held;
+      held = null;
+      if (!active()) return;
+      receive(msg, from);
+      queue.forEach(([m, f]) => receive(m, f));
+    });
+  };
   net.on.joined = (slot) => {
+    if (game.city()) game.marks[slot] = 0;
     if (net.isHost) {
       if (phase === "play" && game.state === "playing") net.sendTo(slot, { ...snapshot(), e: epoch });
-      else net.sendTo(slot, { t: "lobby", m: mission, e: epoch });
+      else net.sendTo(slot, { t: "lobby", m: mission, race: game.race, e: epoch });
     }
     if (phase === "play") {
       avatarOf(slot);
@@ -760,12 +822,13 @@ window.AbiCoop = (game) => {
     const gap = performance.now() - lastFrame;
     if (gap < 1500) return;
     if (game.timer !== null) game.timer = Math.max(0, game.timer - 1);
+    game.recycle(1);
     if (game.truck && !game.truck.pulled && game.truck.progress >= 100) {
       setTruck(100, true);
       game.truckDone();
     }
-    emit({ t: "tick", time: game.timer, score: game.score });
-    if (game.timer !== null && game.timer <= 0) game.endMission("gameover");
+    emit({ t: "tick", time: game.timer, score: game.score, marks: game.marks });
+    if (game.timer !== null && game.timer <= 0) game.endMission(game.city() ? "finish" : "gameover");
     else game.checkVictory();
   }, 1000);
 
@@ -871,6 +934,7 @@ window.AbiCoop = (game) => {
     dot.style.color = lookOf(slot).ink;
     const label = part("span", "room-name", cls === "room-row" ? p.name : (slot === 0 ? "👑 " : "") + p.name + (p.me ? ` (${r.you})` : ""));
     if (slot === 0) label.title = r.host;
+    if (cls === "room-row") part("span", "room-mark");
     if (cls === "room-row") part("span", "room-hp").appendChild(document.createElement("i"));
     else part("span", "room-talk", p.mic ? "🎤" : "");
     el.classList.toggle("me", !!p.me);
@@ -937,11 +1001,16 @@ window.AbiCoop = (game) => {
       const hp = slot === net.slot ? game.player.hp : avatars.has(slot) ? avatars.get(slot).hp : MAX_HP;
       bar.style.width = clamp(hp / MAX_HP * 100, 0, 100) + "%";
       bar.classList.toggle("low", hp <= 40);
+      el.querySelector(".room-mark").textContent = game.city() ? game.marks[slot] : "";
     });
   }
 
   function render() {
     const t = game.text(), r = t.room, on = active();
+    game.paintRace(on ? mission : game.mission, !on || net.isHost, () => {
+      if (on) { epoch++; emit({ t: "lobby", m: mission, race: game.race }); }
+      render();
+    });
     $("btn-room").textContent = r.open;
     $("room-title").textContent = r.title;
     $("room-name-lbl").textContent = r.name;
@@ -981,7 +1050,7 @@ window.AbiCoop = (game) => {
       const card = document.createElement("div"), num = document.createElement("div"), name = document.createElement("div");
       card.className = "mission-card" + (i === mission ? " selected" : "");
       num.className = "mission-num";
-      num.textContent = `${t.missionLabel} ${m.id}`;
+      num.textContent = `${i > 4 ? t.mapLabel : t.missionLabel} ${m.id}`;
       name.className = "mission-name";
       name.textContent = m.title;
       card.append(num, name);
@@ -989,7 +1058,7 @@ window.AbiCoop = (game) => {
         mission = i;
         game.selectMission(i);
         epoch++;
-        emit({ t: "lobby", m: i });
+        emit({ t: "lobby", m: i, race: game.race });
         render();
       });
       return card;
@@ -1002,8 +1071,8 @@ window.AbiCoop = (game) => {
     if (game.state === "playing") game.togglePause();
   });
   $("btn-room").addEventListener("click", openRoom);
-  $("btn-room-create").addEventListener("click", () => connect((name, fallback, look) => net.create(name, fallback, look)));
-  $("btn-room-join").addEventListener("click", joinRoom);
+  $("btn-room-create").addEventListener("click", () => { game.enterFullscreen(); connect((name, fallback, look) => net.create(name, fallback, look)); });
+  $("btn-room-join").addEventListener("click", () => { game.enterFullscreen(); joinRoom(); });
   $("btn-room-share").addEventListener("click", share);
   $("btn-room-start").addEventListener("click", () => { game.enterFullscreen(); startMission(mission, 0); });
   $("btn-room-mic").addEventListener("click", toggleMic);
@@ -1029,7 +1098,8 @@ window.AbiCoop = (game) => {
     get active() { return active(); },
     get guest() { return active() && !net.isHost; },
     get moving() { return moving; },
-    spawnX: () => active() ? SPAWN[net.slot] : 0,
+    get slot() { return active() ? net.slot : 0; },
+    placed, places, mates,
     enter, reveal, update, separate, act, punch, struck, bent, pulled, want, help, ended, modal, render,
     canHelp: () => !!helpTarget()
   };

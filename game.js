@@ -364,6 +364,10 @@
   let towRope = null;
   let missionProgress = {};
   let missionTimer = null;
+  const RACE_TIME = 300, GRAVITY = 23, LEAP = 10.6, CITY_PACE = 8.2, HOLD = 3;
+  const city = () => window.AbiCity.city;
+  let race = localStorage.getItem("abi_race") === "1", marks = [0, 0, 0, 0], loading = false;
+  let camYaw = 0, camPitch = 0.2, lookedAt = -1e9, camReach = 12.5, mapTick = 0;
   let rebarStruggle = { active: false, progress: 0, target: 0 };
   let score = 0;
   let shakeTime = 0;
@@ -904,10 +908,10 @@
   }
 
   function spawnConcrete(pos, tier = 2) {
-    const c = { group: AbiWorld.concrete(tier), pos: pos.clone(), hits: 0, maxHits: tier, tier, wobble: 0, broken: false };
+    const c = { g: 0, wait: 0, group: AbiWorld.concrete(tier), pos: pos.clone(), hits: 0, maxHits: tier, tier, wobble: 0, broken: false };
     c.group.position.copy(pos);
     worldGroup.add(c.group);
-    AbiWorld.solid(pos.x, pos.z, 0.95, 0.6, () => !c.broken);
+    c.solid = AbiWorld.solid(pos.x, pos.z, 0.95, 0.6, () => !c.broken, c.group.userData.height);
     concretes.push(c);
   }
 
@@ -919,7 +923,7 @@
     const j = AbiWorld.waterJug();
     j.group.position.copy(pos);
     worldGroup.add(j.group);
-    AbiWorld.solid(pos.x, pos.z, 0.6, 0.6);
+    AbiWorld.solid(pos.x, pos.z, 0.6, 0.6, null, 2);
     waterJugs.push({ ...j, pos: pos.clone(), hits: 0, maxHits: 1, broken: false });
   }
 
@@ -928,7 +932,7 @@
     g.position.copy(pos);
     g.rotation.y = pos.x * 0.4;
     worldGroup.add(g);
-    rebarPickups.push({ group: g, pos: pos.clone(), thick, unbendable, collected: false, used: false, by: -1 });
+    rebarPickups.push({ g: 0, wait: 0, group: g, pos: pos.clone(), thick, unbendable, collected: false, used: false, by: -1 });
   }
 
   function spawnHeavyTruck(pos) {
@@ -1074,7 +1078,12 @@
     pill.classList.toggle("hidden", player.rebarTimer <= 0);
 
     const m = t.missions[selectedMissionIdx];
-    document.getElementById("hud-mission-title").textContent = `${t.missionLabel} ${m.id}: ${m.title}`;
+    document.getElementById("hud-mission-title").textContent = selectedMissionIdx > 4 ? m.title : `${t.missionLabel} ${m.id}: ${m.title}`;
+    document.getElementById("act-pull").classList.toggle("hidden", !truckObj);
+    document.getElementById("hud").classList.toggle("five", !!truckObj);
+    document.getElementById("map-box").classList.toggle("hidden", !city());
+    document.getElementById("lbl-pc-jump").textContent = t.btnJump;
+    document.getElementById("lbl-mob-jump").textContent = t.btnJump.replace(/\s*\[.*\]/, "");
 
     const objEl = document.getElementById("hud-objectives");
     objEl.innerHTML = "";
@@ -1094,6 +1103,9 @@
       rows.push([m.objJugs, `${missionProgress.jugs}/${missionProgress.jugsTotal}`, missionProgress.jugs >= missionProgress.jugsTotal]);
       rows.push([m.objRebars, `${missionProgress.rebarsUsed}/${missionProgress.rebarsTotal}`, missionProgress.rebarsUsed >= missionProgress.rebarsTotal]);
       rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
+    } else if (selectedMissionIdx > 4) {
+      rows.push([m.objConcrete, missionProgress.concretes || 0, false]);
+      rows.push([m.objRebars, missionProgress.rebarsUsed || 0, false]);
     } else {
       rows.push([m.objRebars, `${missionProgress.rebarsUsed}/${missionProgress.rebarsTotal}`, missionProgress.rebarsUsed >= missionProgress.rebarsTotal]);
       rows.push([m.objConcrete, `${missionProgress.concretes}/${missionProgress.concretesTotal}`, missionProgress.concretes >= missionProgress.concretesTotal]);
@@ -1125,7 +1137,9 @@
     shockwaves = [];
     truckObj = null;
     towRope = null;
-    missionTimer = idx === 3 ? 90 : null;
+    missionTimer = idx === 3 ? 90 : idx > 4 && race ? RACE_TIME : null;
+    if (idx > 4) score = 0;
+    marks = [0, 0, 0, 0];
     rebarStruggle = { active: false, progress: 0, target: 0 };
 
     pendingHits = [];
@@ -1137,20 +1151,25 @@
 
     // Spawn Player (Elmin Mehdiyev)
     const model = buildElminModel();
-    model.root.position.set(coop.spawnX(), 0, 14);
-    model.root.rotation.y = Math.PI;
+    const at = spawnAt(coop.slot);
+    model.root.position.set(at.x, 0, at.z);
+    model.root.rotation.y = at.yaw;
+    camYaw = at.yaw - Math.PI;
+    camPitch = 0.2;
+    camReach = 12.5;
     worldGroup.add(model.root);
     window.ElminRig?.attach(model, fpRig);
     coop.enter(worldGroup);
     coop.reveal(true);
     AbiWorld.warmUp(idx, camera);
     coop.reveal(false);
-    fpYaw = Math.PI;
+    fpYaw = at.yaw;
     fpPitch = -0.1;
     player = {
       ...model,
       hp: 120, maxHp: 120,
-      speed: 4.6,
+      speed: idx > 4 ? CITY_PACE : 4.6,
+      air: 0, rise: 0,
       rebarCharges: idx === 0 ? 1 : 0,
       thickRebarCharges: 0,
       thickQueue: [],
@@ -1178,7 +1197,14 @@
     };
     syncCameraModeVisuals();
 
-    if (idx === 0) {
+    if (idx > 4) {
+      city().places.forEach(([x, z], i) => {
+        const at = new THREE.Vector3(x, 0, z);
+        if (i % 2) spawnConcrete(at, 2 + (i >> 1) % 3);
+        else spawnRebarPickup(at, true, (i >> 1) % 5 === 4);
+      });
+      missionProgress = { concretes: 0, rebarsUsed: 0 };
+    } else if (idx === 0) {
       // MISSION 1: Bazaar & Neighborhood (Melons + Water Jugs + 3-Hit Doors)
       [[-6, 6], [6, 6], [-9, -2], [9, -2], [0, -10]].forEach(([x, z]) => spawnWatermelon(new THREE.Vector3(x, 0, z)));
       [[-3, 8], [3, 8], [0, -3]].forEach(([x, z]) => spawnWaterJug(new THREE.Vector3(x, 0, z)));
@@ -1245,6 +1271,157 @@
 
     document.getElementById("pull-prompt").classList.add("hidden");
     updateHUD();
+  }
+
+  function spawnAt(slot) {
+    const c = city(), side = [0, -2.8, 2.8, -5.6][slot] || 0;
+    if (!c) return { x: side, z: 14, yaw: Math.PI };
+    return { x: c.home[0] - Math.cos(c.yaw) * side, z: c.home[1] + Math.sin(c.yaw) * side, yaw: c.yaw };
+  }
+
+  // --- Endless City Rules ---
+  function earn(points, who = coop.slot) {
+    if (!city()) { score += points; return; }
+    marks[who] += points;
+    if (who === coop.slot) score = marks[who];
+  }
+
+  const slotsOf = (k) => k ? rebarPickups : concretes;
+
+  function place(k, i, g, x, z, quiet) {
+    const o = slotsOf(k)[i];
+    if (!o) return;
+    if (k) {
+      const held = player.thickQueue.indexOf(i);
+      if (held >= 0) {
+        player.thickQueue.splice(held, 1);
+        player.thickRebarCharges = Math.max(0, player.thickRebarCharges - 1);
+      }
+      Object.assign(o, { collected: false, used: false, by: -1, asked: 0, leftAt: 0 });
+    } else {
+      AbiWorld.mend(o.group);
+      Object.assign(o, { hits: 0, broken: false, wobble: 0 });
+      o.solid.x = x;
+      o.solid.z = z;
+    }
+    o.g = g;
+    o.wait = 0;
+    o.pos.set(x, 0, z);
+    o.group.position.copy(o.pos);
+    o.group.visible = true;
+    if (!quiet && player.root.position.distanceTo(o.pos) < 60) AbiWorld.dust(o.pos, true);
+  }
+
+  function findSpot() {
+    const c = city(), people = [player.root.position, ...coop.places()];
+    const taken = [...concretes.filter(o => !o.broken), ...rebarPickups.filter(o => !o.used)];
+    for (let t = 0; t < 70; t++) {
+      const p = people[Math.floor(Math.random() * people.length)], a = Math.random() * Math.PI * 2, d = 18 + Math.random() * (t < 40 ? 70 : 200);
+      const x = Math.round(p.x + Math.cos(a) * d), z = Math.round(p.z + Math.sin(a) * d);
+      if (!c.free(x, z) || people.some(q => Math.hypot(q.x - x, q.z - z) < 14)) continue;
+      if (!taken.some(o => Math.hypot(o.pos.x - x, o.pos.z - z) < 12)) return [x, z];
+    }
+    return null;
+  }
+
+  function recycle(dt) {
+    if (!city() || coop.guest || gameState !== "playing") return;
+    [0, 1].forEach(k => slotsOf(k).forEach((o, i) => {
+      if (!(k ? o.used : o.broken)) return;
+      o.wait += dt;
+      if (o.wait < 5) return;
+      const spot = findSpot();
+      if (!spot) { o.wait = 4; return; }
+      place(k, i, o.g + 1, spot[0], spot[1]);
+      coop.placed(k, i, o.g, spot[0], spot[1]);
+    }));
+  }
+
+  const layout = () => [
+    concretes.map(o => [o.pos.x, o.pos.z, o.g, o.hits]),
+    rebarPickups.map(o => [o.pos.x, o.pos.z, o.g, o.used ? 2 : o.collected ? 1 : 0, o.by])
+  ];
+
+  function setLayout(list) {
+    [0, 1].forEach(k => (Array.isArray(list && list[k]) ? list[k] : []).forEach((e, i) => {
+      const o = slotsOf(k)[i];
+      if (!o || !Array.isArray(e) || !e.every(Number.isFinite)) return;
+      place(k, i, e[2], e[0], e[1], true);
+      if (k) {
+        o.collected = e[3] > 0;
+        o.used = e[3] > 1;
+        o.by = e[4];
+        o.group.visible = !o.collected;
+      } else {
+        o.hits = Math.min(o.maxHits, Math.max(0, e[3]));
+        o.broken = o.hits >= o.maxHits;
+        o.group.visible = !o.broken;
+        if (o.hits && !o.broken) addConcreteCracks(o);
+      }
+    }));
+  }
+
+  function jump() {
+    if (gameState !== "playing" || roomMenu || rebarStruggle.active || player.rebarAnimTimer > 0 || player.downTime !== null || player.air > player.ground + 0.05 || player.rise > 0) return;
+    player.rise = LEAP;
+    sfx.whoosh();
+  }
+
+  function fall(dt) {
+    const p = player.root.position, ground = AbiWorld.floor(p.x, p.z, player.air);
+    player.ground = ground;
+    if (player.rise > 0 || player.air > ground) {
+      player.rise -= GRAVITY * dt;
+      player.air += player.rise * dt;
+      if (player.air <= ground && player.rise <= 0) {
+        if (player.rise < -8) AbiWorld.dust(new THREE.Vector3(p.x, ground, p.z), true);
+        player.air = ground;
+        player.rise = 0;
+      }
+    } else player.air = ground;
+  }
+
+  const mapCanvas = document.getElementById("map"), mapPen = mapCanvas.getContext("2d");
+  function drawMap() {
+    const c = city();
+    if (!c || mapTick++ % 4) return;
+    const S = mapCanvas.width, R = S / 2, g = mapPen, k = R / 105, me = player.root.position, turn = cameraMode === "1p" ? fpYaw - Math.PI : camYaw;
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, S, S);
+    g.save();
+    g.beginPath(); g.arc(R, R, R - 3, 0, Math.PI * 2); g.clip();
+    g.fillStyle = "#8f8876"; g.fillRect(0, 0, S, S);
+    g.translate(R, R); g.rotate(turn); g.scale(k, k); g.translate(-me.x - c.full, -me.z - c.full);
+    g.drawImage(c.chart, 0, 0);
+    g.restore();
+    const dot = (x, z, edge) => {
+      let dx = (x - me.x) * k, dz = (z - me.z) * k, u = dx * cos - dz * sin, v = dx * sin + dz * cos;
+      const d = Math.hypot(u, v), max = R - 12;
+      if (d > max) { if (!edge) return null; u *= max / d; v *= max / d; }
+      return [R + u, R + v];
+    };
+    const near = (list, live) => list.filter(live).reduce((b, o) => { const d = Math.hypot(o.pos.x - me.x, o.pos.z - me.z); return !b || d < b.d ? { o, d } : b; }, null);
+    [[concretes, o => !o.broken, "#ffffff"], [rebarPickups, o => !o.collected, "#ff7a2f"]].forEach(([list, live, color], bar) => {
+      const first = near(list, live);
+      list.filter(live).forEach(o => {
+        const p = dot(o.pos.x, o.pos.z, first && first.o === o);
+        if (!p) return;
+        g.fillStyle = color; g.strokeStyle = "#10151f"; g.lineWidth = 2.5;
+        g.beginPath();
+        if (bar) g.arc(p[0], p[1], 6, 0, Math.PI * 2); else g.rect(p[0] - 5.5, p[1] - 5.5, 11, 11);
+        g.stroke(); g.fill();
+      });
+    });
+    const arrow = (x, y, a, color, size) => {
+      g.save(); g.translate(x, y); g.rotate(a);
+      g.beginPath(); g.moveTo(0, -size); g.lineTo(size * 0.75, size * 0.8); g.lineTo(0, size * 0.4); g.lineTo(-size * 0.75, size * 0.8); g.closePath();
+      g.lineWidth = 4; g.strokeStyle = "#10151f"; g.stroke(); g.fillStyle = color; g.fill(); g.restore();
+    };
+    coop.mates().forEach(m => { const p = dot(m.x, m.z, true); arrow(p[0], p[1], Math.PI - m.yaw + turn, m.color, 12); });
+    arrow(R, R, Math.PI - player.root.rotation.y + turn, "#ffc43d", 14);
+    g.lineWidth = 5; g.strokeStyle = "rgba(255,196,61,0.75)";
+    g.beginPath(); g.arc(R, R, R - 3, 0, Math.PI * 2); g.stroke();
   }
 
   // --- Player Abilities ---
@@ -1337,11 +1514,11 @@
   const breakables = { melon: () => melons, door: () => doors, jug: () => waterJugs, concrete: () => concretes };
 
   function strike(kind, i) {
-    applyStrike(kind, i, player.root.position, 1);
+    applyStrike(kind, i, player.root.position, 1, coop.slot);
     coop.struck(kind, i);
   }
 
-  function applyStrike(kind, i, from, level) {
+  function applyStrike(kind, i, from, level, who) {
     const o = breakables[kind]()[i];
     if (!o || o.broken) return;
     const t = I18N[currentLang], own = level === 1;
@@ -1396,14 +1573,14 @@
     } else {
       o.wobble = 0.28;
       if (!o.broken) {
-        addConcreteCracks(o);
-        score += 75;
+        if (o.hits === 1 || !city()) addConcreteCracks(o);
+        earn(75, who);
         fx(() => { playDoorHitAudio(); spawnBurst(at(0.7), 0x8d99ae, 10, 6); });
         say(`${t.calloutConcreteHit} (${o.hits}/${o.maxHits})`);
       } else {
         o.group.visible = false;
         missionProgress.concretes++;
-        score += 250 + o.maxHits * 50;
+        earn(250 + o.maxHits * 50, who);
         if (own) shakeTime = 0.24;
         fx(() => { playDoorBreakAudio(); spawnBurst(at(0.7), 0x8d99ae, 28, 10); spawnBurst(at(0.7), 0x5c626d, 12, 8); });
         say(`${t.calloutConcrete} (${o.maxHits}/${o.maxHits})`);
@@ -1415,7 +1592,7 @@
     const r = rebarPickups[i];
     r.collected = true;
     r.group.visible = false;
-    score += r.thick ? 150 : 100;
+    if (!city()) score += r.thick ? 150 : 100;
     if (mine) {
       if (r.thick) {
         player.thickRebarCharges = Math.min(3, player.thickRebarCharges + 1);
@@ -1445,17 +1622,18 @@
     r.collected = false;
     r.by = -1;
     r.group.visible = true;
-    score -= r.thick ? 150 : 100;
+    if (!city()) score -= r.thick ? 150 : 100;
     updateHUD();
   }
 
-  function bendDone(i, counts) {
+  function bendDone(i, counts, who) {
     const r = rebarPickups[i];
     if (!r || r.used) return;
     r.used = true;
-    if (counts) {
+    r.group.visible = false;
+    if (counts || city()) {
       missionProgress.rebarsUsed = (missionProgress.rebarsUsed || 0) + 1;
-      score += 350;
+      earn(counts ? 350 : 500, who);
     }
     updateHUD();
   }
@@ -1624,7 +1802,7 @@
 
   // --- Check Mission Victory ---
   function checkVictory() {
-    if (gameState !== "playing" || coop.guest) return;
+    if (gameState !== "playing" || coop.guest || selectedMissionIdx > 4) return;
     let won = false;
     if (selectedMissionIdx === 0) {
       won = missionProgress.melons >= missionProgress.melonsTotal &&
@@ -1652,7 +1830,11 @@
   function endMission(how) {
     gameState = how;
     roomMenu = false;
-    if (how === "victory") sfx.victory();
+    if (how === "victory" || how === "finish") sfx.victory();
+    if (how === "finish") {
+      const key = "abi_best_" + selectedMissionIdx;
+      if (score > (Number(localStorage.getItem(key)) || 0)) localStorage.setItem(key, score);
+    }
     coop.ended(how);
     openModal(how);
   }
@@ -1662,7 +1844,7 @@
     if (player) player.root.visible = !is1p || gameState === "menu";
     fpRig.root.visible = is1p && gameState === "playing";
     document.getElementById("crosshair").classList.toggle("hidden", !is1p || gameState !== "playing");
-    if (!is1p && document.pointerLockElement === canvas) {
+    if (!is1p && !(city() && gameState === "playing") && document.pointerLockElement === canvas) {
       document.exitPointerLock();
     }
   }
@@ -1689,7 +1871,8 @@
     if (gameState !== "playing" || roomMenu) return;
     if (k === "v") toggleCameraMode();
     if (k === "e" || k === "1" || k === "j") doFingerBurst();
-    if (k === "2" || k === "k" || k === " ") { e.preventDefault(); doHeavyFist(); }
+    if (k === "2" || k === "k") { e.preventDefault(); doHeavyFist(); }
+    if (k === " ") { e.preventDefault(); jump(); }
     if ((k === "3" || k === "l") && !e.repeat) doRebarWrap();
     if (k === "q") doPullAction();
   });
@@ -1697,15 +1880,24 @@
   window.addEventListener("blur", () => { Object.keys(keys).forEach(k => { keys[k] = false; }); });
 
   window.addEventListener("mousemove", (e) => {
+    if (gameState === "playing" && cameraMode === "3p" && city() && document.pointerLockElement === canvas) {
+      turnCamera(e.movementX * 0.0024, e.movementY * 0.002);
+    }
     if (gameState === "playing" && cameraMode === "1p" && document.pointerLockElement === canvas) {
       fpYaw -= e.movementX * 0.0024;
       fpPitch = THREE.MathUtils.clamp(fpPitch - e.movementY * 0.002, -0.75, 0.55);
     }
   });
 
+  function turnCamera(dx, dy) {
+    camYaw -= dx;
+    camPitch = THREE.MathUtils.clamp(camPitch + dy, 0.06, 1.1);
+    lookedAt = performance.now();
+  }
+
   canvas.addEventListener("mousedown", (e) => {
     if (gameState === "playing" && e.button === 0) {
-      if (cameraMode === "1p" && document.pointerLockElement !== canvas) {
+      if ((cameraMode === "1p" || (city() && !roomMenu)) && document.pointerLockElement !== canvas) {
         canvas.requestPointerLock();
       }
       doHeavyFist();
@@ -1733,11 +1925,15 @@
     for (const t of e.changedTouches) {
       if (t.identifier === joyTouchId) {
         updateJoystick(t);
-      } else if (t.identifier === lookTouchId && gameState === "playing" && cameraMode === "1p") {
+      } else if (t.identifier === lookTouchId && gameState === "playing" && (cameraMode === "1p" || city())) {
         const dx = t.clientX - lastLookX;
         const dy = t.clientY - lastLookY;
         lastLookX = t.clientX;
         lastLookY = t.clientY;
+        if (cameraMode === "3p") {
+          turnCamera(dx * 0.006, dy * 0.004);
+          continue;
+        }
         fpYaw -= dx * 0.005;
         fpPitch = THREE.MathUtils.clamp(fpPitch - dy * 0.004, -0.75, 0.55);
       }
@@ -1776,7 +1972,7 @@
   }
 
   canvas.addEventListener("touchstart", (e) => {
-    if (gameState === "playing" && cameraMode === "1p" && lookTouchId === null) {
+    if (gameState === "playing" && (cameraMode === "1p" || city()) && lookTouchId === null) {
       const t = e.changedTouches[0];
       lookTouchId = t.identifier;
       lastLookX = t.clientX;
@@ -1797,8 +1993,31 @@
 
   const canFullscreen = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
 
+  const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
+
+  function lieDown() {
+    try { screen.orientation.lock("landscape").catch(() => { }); } catch (err) { return; }
+  }
+
   function enterFullscreen() {
-    if (window.matchMedia("(pointer: coarse)").matches && !document.fullscreenElement && !document.webkitFullscreenElement) toggleFullscreen();
+    if (!isTouch()) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) { lieDown(); return; }
+    const el = document.documentElement, ask = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!ask) return;
+    try { Promise.resolve(ask.call(el, { navigationUI: "hide" })).then(lieDown, () => { }); } catch (err) { return; }
+  }
+
+  function firstTouch(e) {
+    window.removeEventListener("pointerup", firstTouch, true);
+    if (e.pointerType !== "mouse" && !(e.target.closest && e.target.closest("a"))) enterFullscreen();
+  }
+  window.addEventListener("pointerup", firstTouch, true);
+
+  function askToTurn() {
+    if (!isTouch()) return;
+    setTimeout(() => {
+      if (gameState === "playing" && window.innerHeight > window.innerWidth) showCallout(I18N[currentLang].turnPhone);
+    }, 1200);
   }
 
   function updateToolLabels() {
@@ -1829,7 +2048,10 @@
     if (b2) b2.textContent = lbl;
     updateToolLabels();
   }
-  document.addEventListener("fullscreenchange", updateFullscreenLabels);
+  document.addEventListener("fullscreenchange", () => {
+    updateFullscreenLabels();
+    if (document.fullscreenElement && isTouch()) lieDown();
+  });
   document.addEventListener("webkitfullscreenchange", updateFullscreenLabels);
   document.getElementById("btn-fullscreen").addEventListener("click", toggleFullscreen);
   document.getElementById("btn-fullscreen-menu").addEventListener("click", toggleFullscreen);
@@ -1881,6 +2103,7 @@
   bindActionBtn("act-fist", doHeavyFist);
   bindActionBtn("act-rebar", doRebarWrap);
   bindActionBtn("act-pull", doPullAction);
+  bindActionBtn("act-jump", jump);
   document.getElementById("btn-cam").addEventListener("click", toggleCameraMode);
   document.getElementById("btn-pause").addEventListener("click", togglePause);
   document.getElementById("btn-menu").addEventListener("click", togglePause);
@@ -1892,7 +2115,7 @@
   function togglePause() {
     if (coop.active && gameState === "playing") {
       roomMenu = !roomMenu;
-      if (roomMenu) openModal("paused");
+      if (roomMenu) { if (document.pointerLockElement === canvas) document.exitPointerLock(); openModal("paused"); }
       else document.getElementById("modal-overlay").classList.add("hidden");
       return;
     }
@@ -1917,6 +2140,7 @@
     document.getElementById("ui-ctrl-title").textContent = t.controlsTitle;
     document.getElementById("ui-ctrl-list").innerHTML = `
       <div>• ${t.ctrlMove}</div>
+      <div>• ${t.ctrlJump}</div>
       <div>• ${t.ctrlFinger}</div>
       <div>• ${t.ctrlFist}</div>
       <div>• ${t.ctrlRebar}</div>
@@ -1931,7 +2155,7 @@
       const card = document.createElement("div");
       card.className = "mission-card" + (i === selectedMissionIdx ? " selected" : "");
       card.innerHTML = `
-        <div class="mission-num">${t.missionLabel} ${m.id}</div>
+        <div class="mission-num">${i > 4 ? t.mapLabel : t.missionLabel} ${m.id}</div>
         <div class="mission-name">${m.title}</div>
         <div class="mission-desc">${m.desc}</div>
       `;
@@ -1939,8 +2163,15 @@
         selectedMissionIdx = i;
         applyTranslations();
       };
+      if (i === 5) {
+        const head = document.createElement("div");
+        head.className = "grid-head";
+        head.textContent = t.mapsTitle;
+        grid.appendChild(head);
+      }
       grid.appendChild(card);
     });
+    document.getElementById("loading-text").textContent = t.loadingCity;
 
     document.querySelectorAll(".lang-btn").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.lang === currentLang);
@@ -1963,8 +2194,40 @@
   document.getElementById("btn-start").addEventListener("click", () => {
     ensureAudio();
     enterFullscreen();
-    beginMission(selectedMissionIdx, 0);
+    const idx = selectedMissionIdx;
+    whenShown(idx, () => beginMission(idx, 0));
   });
+
+  function whenShown(idx, run) {
+    if (loading) { setTimeout(() => whenShown(idx, run), 80); return; }
+    if (idx < 5) { run(); return; }
+    loading = true;
+    const el = document.getElementById("loading");
+    el.classList.remove("hidden");
+    setTimeout(() => {
+      try { run(); } finally { loading = false; el.classList.add("hidden"); }
+    }, 60);
+  }
+
+  function paintRace(idx, may, change) {
+    const t = I18N[currentLang];
+    document.querySelectorAll(".race-pick").forEach(box => {
+      box.classList.toggle("hidden", idx < 5);
+      box.replaceChildren(...[[false, t.freeMode], [true, t.raceMode]].map(([on, label]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "race-btn" + (on === race ? " on" : "");
+        b.textContent = label;
+        b.disabled = !may;
+        b.addEventListener("click", () => {
+          race = on;
+          localStorage.setItem("abi_race", on ? "1" : "0");
+          change();
+        });
+        return b;
+      }));
+    });
+  }
 
   function beginMission(idx, points) {
     ["menu-overlay", "modal-overlay"].forEach(id => document.getElementById(id).classList.add("hidden"));
@@ -1972,6 +2235,7 @@
     score = points;
     gameState = "playing";
     loadMission(idx);
+    askToTurn();
   }
 
   function openModal(mode) {
@@ -1993,10 +2257,18 @@
       descEl.textContent = `${t.scoreLabel}: ${score}`;
       addModalBtn(t.resumeBtn, "btn-primary", () => togglePause());
       addModalBtn(t.restartBtn, "btn-secondary", () => {
-        overlay.classList.add("hidden");
-        gameState = "playing";
-        loadMission(selectedMissionIdx);
+        const idx = selectedMissionIdx;
+        whenShown(idx, () => {
+          overlay.classList.add("hidden");
+          gameState = "playing";
+          loadMission(idx);
+        });
       });
+      addModalBtn(t.menuBtn, "btn-secondary", returnToMenu);
+    } else if (mode === "finish") {
+      titleEl.textContent = t.raceOver;
+      descEl.textContent = `${t.scoreLabel}: ${score}\n${t.bestLabel}: ${localStorage.getItem("abi_best_" + selectedMissionIdx) || score}`;
+      addModalBtn(t.restartBtn, "btn-primary", () => { const idx = selectedMissionIdx; whenShown(idx, () => beginMission(idx, 0)); });
       addModalBtn(t.menuBtn, "btn-secondary", returnToMenu);
     } else if (mode === "gameover") {
       titleEl.textContent = t.gameOverTitle;
@@ -2032,7 +2304,8 @@
 
   function returnToMenu() {
     gameState = "menu";
-    if (player) Object.assign(player, { hurt: 0, down: 0, downTime: null });
+    if (player) Object.assign(player, { hurt: 0, down: 0, downTime: null, air: 0, rise: 0 });
+    if (player && city()) player.root.position.set(city().home[0], 0, city().home[1]);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     syncCameraModeVisuals();
     document.getElementById("modal-overlay").classList.add("hidden");
@@ -2049,6 +2322,28 @@
       fpRig.fpIndexFingerObj.pivot.rotation.x = ext ? 0.05 : -0.85;
       fpRig.fpIndexFingerObj.midJoint.rotation.x = ext ? 0.0 : -0.9;
     }
+  }
+
+  function keepInside(p) {
+    if (city()) return;
+    p.x = THREE.MathUtils.clamp(p.x, -23, 23);
+    p.z = THREE.MathUtils.clamp(p.z, -21, 21);
+  }
+
+  function orbit(dt, moving) {
+    const here = player.root.position, now = performance.now();
+    if (!camRig.focus) camRig.focus = new THREE.Vector3(here.x, player.air, here.z);
+    const soft = 1 - Math.exp(-dt * 14);
+    camRig.focus.x += (here.x - camRig.focus.x) * soft;
+    camRig.focus.z += (here.z - camRig.focus.z) * soft;
+    camRig.focus.y += (player.air * 0.7 - camRig.focus.y) * (1 - Math.exp(-dt * 8));
+    if (moving && now - lookedAt > 1400 && document.pointerLockElement !== canvas) camYaw += Math.sin(player.root.rotation.y + Math.PI - camYaw) * dt * 0.9;
+    const f = camRig.focus, sx = Math.sin(camYaw), cz = Math.cos(camYaw), flat = Math.cos(camPitch);
+    const want = 12.5 - 4.6 * closeUp, wall = AbiCity.sight(f.x, f.z, sx, cz, want * flat + 1.4) - 1.4;
+    const reach = Math.max(1.6, Math.min(want, wall / Math.max(0.2, flat)));
+    camReach += (reach - camReach) * (reach < camReach ? 1 - Math.exp(-dt * 22) : 1 - Math.exp(-dt * 4));
+    camera.position.set(f.x + sx * flat * camReach, f.y + 3 + Math.sin(camPitch) * camReach + (12.5 - camReach) * 0.12, f.z + cz * flat * camReach);
+    camera.lookAt(f.x, f.y + 4, f.z);
   }
 
   // --- Main Loop ---
@@ -2090,7 +2385,7 @@
         missionTimer = Math.max(0, missionTimer - dt);
         if (Math.ceil(missionTimer) !== prevSec) updateHUD();
         if (missionTimer <= 0 && !coop.guest) {
-          endMission("gameover");
+          endMission(city() ? "finish" : "gameover");
           return;
         }
       }
@@ -2208,6 +2503,10 @@
           mz += joyVec.y;
         }
         moving = Math.hypot(mx, mz) > 0.05;
+        if (city()) {
+          const c = Math.cos(camYaw), s = Math.sin(camYaw);
+          [mx, mz] = [c * mx + s * mz, c * mz - s * mx];
+        }
       }
 
       const pace = moving ? player.speed / Math.max(1, Math.hypot(mx, mz)) : 0;
@@ -2216,12 +2515,13 @@
       walkVel.z += (mz * pace - walkVel.z) * ease;
       const walking = moving || Math.hypot(walkVel.x, walkVel.z) > 0.12;
       if (walking) {
-        player.root.position.x = THREE.MathUtils.clamp(player.root.position.x + walkVel.x * dt, -23, 23);
-        player.root.position.z = THREE.MathUtils.clamp(player.root.position.z + walkVel.z * dt, -21, 21);
+        player.root.position.x += walkVel.x * dt;
+        player.root.position.z += walkVel.z * dt;
+        keepInside(player.root.position);
         if (moving && cameraMode === "3p") {
           player.root.rotation.y = Math.atan2(mx, mz);
         }
-        AbiWorld.collide(player.root.position);
+        AbiWorld.collide(player.root.position, 0.7, player.air);
         player.walkPhase += dt * 11;
         player.leftLeg.rotation.x = Math.sin(player.walkPhase) * 0.55;
         player.rightLeg.rotation.x = -Math.sin(player.walkPhase) * 0.55;
@@ -2230,6 +2530,9 @@
         player.rightLeg.rotation.x *= 0.85;
       }
       coop.separate(player.root.position, dt);
+      fall(dt);
+      recycle(dt);
+      drawMap();
 
       // Arm attack / rebar bend / walk animations (3P + 1P)
       if (player.rebarAnimTimer > 0) {
@@ -2409,6 +2712,8 @@
         fpRig.rightArm.rotation.set(0, 0, 0);
       }
 
+      player.root.position.y += player.air;
+
       // Door shudder wobble after punch
       doors.forEach(d => {
         if (!d.broken && d.wobble > 0) {
@@ -2426,6 +2731,7 @@
           c.group.rotation.z = Math.sin(c.wobble * 50) * 0.08 * (c.wobble / 0.28);
         } else if (!c.broken) {
           c.group.rotation.z = 0;
+          if (city()) c.group.visible = c.pos.distanceTo(player.root.position) < 190;
         }
       });
 
@@ -2444,7 +2750,8 @@
       rebarPickups.forEach((r, i) => {
         if (r.collected) return;
         r.group.userData.ring.material.opacity = (r.thick ? 0.55 : 0.35) + Math.sin(now * (r.thick ? 0.008 : 0.004)) * 0.22;
-        if (r.pos.distanceTo(player.root.position) < 2.0 && player.downTime === null) {
+        if (city()) r.group.visible = r.pos.distanceTo(player.root.position) < 190;
+        if (r.pos.distanceTo(player.root.position) < 2.0 && player.downTime === null && !(city() && player.thickQueue.length >= HOLD)) {
           if (coop.active) coop.want(i);
           else takePickup(i, true);
         }
@@ -2577,7 +2884,7 @@
         camera.rotation.order = "YXZ";
         camera.position.set(
           player.root.position.x + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
-          3.65 - 2.75 * player.down + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
+          3.65 + player.air - 2.75 * player.down + (shakeTime > 0 ? (Math.random() - 0.5) * 0.25 : 0),
           player.root.position.z
         );
         if (shakeTime > 0) shakeTime -= dt;
@@ -2593,6 +2900,9 @@
           player.root.rotation.y += turn * (1 - Math.exp(-dt * 7));
         }
         const here = player.root.position;
+        if (city()) {
+          orbit(dt, moving);
+        } else {
         if (!camRig.focus) {
           camRig.focus = here.clone().setY(0);
           camRig.last.copy(camRig.focus);
@@ -2612,6 +2922,7 @@
         }
         camera.position.copy(camRig.focus).add(camRig.offset);
         camera.lookAt(camRig.focus.x, 1.8 + 0.75 * closeUp, camRig.focus.z);
+        }
         if (shakeTime > 0) {
           shakeTime -= dt;
           camera.position.x += (Math.random() - 0.5) * 0.14;
@@ -2629,9 +2940,10 @@
       camera.lookAt(px, 2.7, pz);
     }
 
+    if (city() && player) AbiWorld.follow(player.root.position);
     window.ElminRig?.update(player, now);
     coop.update(dt, now);
-    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (coop.moving || player.hurt > 0 || player.downTime !== null || player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.rebarFailMode || player.pullTimer > 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
+    AbiWorld.update(gameState === "paused" ? 0 : dt, camera, !!player && (coop.moving || player.hurt > 0 || player.downTime !== null || player.attackTimer > 0 || player.rebarAnimTimer > 0 || player.rebarFailMode || player.pullTimer > 0 || player.rise !== 0 || Math.hypot(walkVel.x, walkVel.z) > 0.05));
     renderer.render(scene, camera);
   }
 
@@ -2651,6 +2963,14 @@
     set timer(v) { missionTimer = v; },
     get menuOpen() { return roomMenu; },
     showCallout, updateHUD, ensureAudio, enterFullscreen, atLevel, applyStrike, takePickup, returnPickup, bendDone, pullStep, truckDone,
+    get race() { return race; },
+    set race(v) { race = v; },
+    get marks() { return marks; },
+    setMarks(list, sure) {
+      list.forEach((v, i) => { if (Number.isFinite(v) && i < 4 && (sure || i !== coop.slot || v > marks[i])) marks[i] = v; });
+      score = marks[coop.slot];
+    },
+    city, spawnAt, place, layout, setLayout, recycle, whenShown, paintRace, keepInside,
     hurtPlayer, pushRebar, checkVictory, beginMission, endMission, returnToMenu, togglePause,
     free: () => !occupied(),
     selectMission(i) { selectedMissionIdx = i; applyTranslations(); },

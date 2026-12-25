@@ -1003,7 +1003,7 @@ window.ElminRig = (() => {
       const pace = dt > 0 && travelled < 1 && !fallen ? travelled / dt : 0;
       s.move += (smooth(clamp(pace / 3)) - s.move) * (1 - Math.exp(-dt * 8));
       if (s.move < 0.02 && pace < 0.1) s.phase = 0.6;
-      s.phase += (travelled < 1 && !fallen ? travelled : 0) / CYCLE * TAU;
+      s.phase += (travelled < 1 && !fallen ? travelled * (player.air > 0.15 && player.rise ? 0.2 : 1) : 0) / CYCLE * TAU;
 
       const ry = root.rotation.y;
       if (s.yaw === null) s.yaw = ry;
@@ -1127,7 +1127,7 @@ window.ElminRig = (() => {
 
       if (root.visible) {
         rigs[0].body.rotation.y = -diff;
-        rigs[0].body.position.y = -root.position.y;
+        rigs[0].body.position.y = (player.air || 0) - root.position.y;
         run(rigs[0], rods[0], bundles[0], false);
       }
       if (fpRoot && fpRoot.root.visible) run(rigs[1], rods[1], bundles[1], true);
